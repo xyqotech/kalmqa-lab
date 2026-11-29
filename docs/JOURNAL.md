@@ -39,6 +39,7 @@ premier nom, volontairement : voir « Décisions prises ».
 | Contrôles statiques à chaque poussée et pull request | Fait le 29/11, verts sur GitHub : Terraform, scripts shell, règles d'alerte, fichiers Compose. Ils lisent les fichiers sans démarrer la pile | `.github/workflows/controles.yml` |
 | Pile assemblée, démarrée et éprouvée à chaque poussée et pull request | Fait le 29/11, vert sur GitHub : trois scénarios, 7 essais (la pile répond ; un document envoyé par l'API est signé et scellé ; la base tombe puis revient). La réception des notifications n'y est pas couverte | `.github/workflows/pile.yml`, `tests/` |
 | Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Un déploiement qui recrée un conteneur n'a encore été joué qu'en répétition | `deploy/deploiement/` |
+| Tests de fumée après le déploiement, et retour à la version d'avant | Fait le 29/11. La fumée et le contrôle de la supervision ont tourné en production ; la fumée est aussi jouée dans la CI. Le retour n'a été joué qu'en répétition, sur une pile jetable | `deploy/deploiement/fumee` |
 | Déploiement déclenché depuis GitHub | **À faire** | — |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
@@ -99,14 +100,27 @@ Redéployer (une nouvelle version de Ytosign, une règle d'alerte, un tableau de
 3. Voir ce qui changerait, sans rien appliquer : `deploy/deploiement/deployer --simuler`.
 4. Déployer : `deploy/deploiement/deployer`. Le script montre le même aperçu, attend un « oui »,
    puis fait dans l'ordre : sauvegarde, images, copie des fichiers en place, dépôt, simulation,
-   `docker compose up`, relances, attente de la santé, bilan, visite du site de l'extérieur.
+   `docker compose up`, relances, attente de la santé, contrôle de la supervision, bilan, et
+   enfin les tests de fumée, de l'extérieur.
 
 Le script refuse de partir si le commit n'est pas la tête publiée de `main`, ou si sa CI n'est pas
-verte. Il s'arrête si la base ou le proxy devaient redémarrer : relancer alors avec
-`--accepter-coupure`, en connaissance de cause. S'il échoue après le dépôt, il affiche la commande
-qui remet les fichiers d'avant ; il ne défait rien de lui-même.
+verte : après une fusion, compter deux minutes. Il s'arrête si la base ou le proxy devaient
+redémarrer : relancer alors avec `--accepter-coupure`, en connaissance de cause.
 
-Quatre précautions, apprises en déployant. Le script en applique trois, la dernière reste à la main :
+Si quelque chose ne va pas après le déploiement — un service qui ne repart pas, la supervision qui
+ne voit plus toute la pile, la fumée en échec —, le script propose de revenir à la version d'avant
+et attend un « oui » (`--retour-automatique` revient sans demander). Revenir, c'est déployer de
+nouveau les fichiers d'avant, donc aussi les images d'avant. Plus tard, la même chose se demande
+par `deploy/deploiement/deployer --revenir`. Deux limites à garder en tête :
+
+- le script ne restaure jamais la base. Si une nouvelle version de Ytosign l'a modifiée, l'ancienne
+  peut ne pas redémarrer dessus : la décision se prend alors à tête reposée, avec la sauvegarde ;
+- on ne défait que le dernier déploiement, une seule fois.
+
+Les tests de fumée se lancent aussi seuls, à tout moment, sans rien modifier :
+`deploy/deploiement/fumee https://<le site>`.
+
+Quatre précautions, apprises en déployant. Le script en applique trois, et signale la dernière :
 
 - un fichier supprimé ou renommé dans le dépôt resterait sur le serveur : le script le retire, car
   il tient la liste de ce qu'il a déposé ;
@@ -117,7 +131,8 @@ Quatre précautions, apprises en déployant. Le script en applique trois, la der
   montés déplacés et recrée leurs conteneurs, base et proxy compris : le site est coupé quelques
   secondes (22 novembre 2026) ;
 - **à la main** : un service renommé dans le fichier compose laisse son ancien conteneur en
-  marche. L'arrêter et le retirer avant de déployer. Les volumes ne sont pas touchés.
+  marche. Le script le signale dans l'aperçu, mais ne le retire pas : l'arrêter et le retirer
+  soi-même. Les volumes ne sont pas touchés.
 
 Sauvegarder et restaurer :
 
@@ -179,7 +194,11 @@ Si `gcloud auth application-default login` échoue, Terraform accepte un jeton t
   pour le cas où il tombe entièrement.
 - **Déploiement** : par un script lancé depuis le poste, pas encore depuis GitHub. On ne déploie
   qu'un commit publié et validé par la CI, après une sauvegarde, et jamais une coupure sans l'avoir
-  acceptée.
+  acceptée. Un déploiement n'est terminé que si les tests de fumée passent. Le retour en arrière
+  se décide devant l'écran, et ne touche jamais à la base.
+- **Tests de fumée** : en lecture seule et sans clé, pour pouvoir tourner sur la production. Pas de
+  parcours complet de signature en production : il enverrait de vrais e-mails et laisserait des
+  documents d'essai parmi les vrais. Ce parcours-là se joue dans la CI, sur une pile jetable.
 
 ## Incidents vécus (matière d'épisodes)
 
@@ -210,8 +229,9 @@ Chacun est une histoire courte : le symptôme, la fausse piste, la cause, la par
 ## Prochains lots proposés
 
 1. **Tests sur Firefox et Safari** dans Ytosign, puis dans sa CI.
-2. **Tests de fumée après un déploiement**, en lecture seule, et retour à la version précédente
-   s'ils échouent. Le script y gagnerait aussi de repérer un conteneur resté d'un service renommé.
+2. **Un premier changement de version de Ytosign par le script** : ce sera le vrai essai de la
+   recréation d'un conteneur en production. À faire d'abord sur une pile jetable : répéter un
+   retour en arrière entre deux versions de l'application.
 3. **Déploiement déclenché depuis GitHub**, une fois décidé l'accès de GitHub au serveur.
 4. **Journal d'accès** du proxy.
 5. **Analyse de sécurité** de l'image et des dépendances dans la CI.
