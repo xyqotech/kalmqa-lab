@@ -38,7 +38,8 @@ premier nom, volontairement : voir « Décisions prises ».
 | Première application branchée sur l'API | Vérifié le 23/11 en production, parcours nominal : un document de 3 pages envoyé, signé par deux personnes et scellé ; 8 notifications envoyées, 8 acceptées au premier essai | — |
 | Contrôles statiques à chaque poussée et pull request | Fait le 29/11, verts sur GitHub : Terraform, scripts shell, règles d'alerte, fichiers Compose. Ils lisent les fichiers sans démarrer la pile | `.github/workflows/controles.yml` |
 | Pile assemblée, démarrée et éprouvée à chaque poussée et pull request | Fait le 29/11, vert sur GitHub : trois scénarios, 7 essais (la pile répond ; un document envoyé par l'API est signé et scellé ; la base tombe puis revient). La réception des notifications n'y est pas couverte | `.github/workflows/pile.yml`, `tests/` |
-| Déploiement automatique | **À faire** | — |
+| Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Un déploiement qui recrée un conteneur n'a encore été joué qu'en répétition | `deploy/deploiement/` |
+| Déploiement déclenché depuis GitHub | **À faire** | — |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
 Versions en service : Ytosign `sha-da8252c` (branche `main`, déployée le 16 novembre 2026), Postgres 18.6, Caddy 2.11.9, Prometheus 3.16.0, Alertmanager 0.35.0, node-exporter 1.13.1, Grafana 13.3.1.
@@ -90,24 +91,33 @@ machine, la zone et le projet que donne `terraform output`. Après un démarrage
 repartent seuls (vérifié le 14 novembre 2026) : le contrôler sur la page `/healthz` du site.
 Terraform ne modifie pas l'état marche/arrêt.
 
-Redéployer une nouvelle version de Ytosign :
+Redéployer (une nouvelle version de Ytosign, une règle d'alerte, un tableau de bord…) :
 
-1. Attendre que la CI de Ytosign ait publié l'image (`sha-<commit>`).
-2. Changer l'étiquette dans `deploy/compose.prod.yaml`, commiter, pousser.
-3. Redéposer `deploy/` et `monitoring/` dans `/opt/kalmqa` sur le serveur (jamais les `.env`).
-4. Sur le serveur : `sudo docker compose -f compose.prod.yaml pull ytosign`, puis `up -d`.
-5. Vérifier la page `/healthz` du site, puis les données et la supervision.
+1. Pour une nouvelle version de Ytosign : attendre que sa CI ait publié l'image (`sha-<commit>`),
+   puis changer l'étiquette dans `deploy/compose.prod.yaml`.
+2. Commiter, pousser sur `main`, attendre que la CI de ce dépôt soit verte.
+3. Voir ce qui changerait, sans rien appliquer : `deploy/deploiement/deployer --simuler`.
+4. Déployer : `deploy/deploiement/deployer`. Le script montre le même aperçu, attend un « oui »,
+   puis fait dans l'ordre : sauvegarde, images, copie des fichiers en place, dépôt, simulation,
+   `docker compose up`, relances, attente de la santé, bilan, visite du site de l'extérieur.
 
-Quatre précautions, apprises en déployant :
+Le script refuse de partir si le commit n'est pas la tête publiée de `main`, ou si sa CI n'est pas
+verte. Il s'arrête si la base ou le proxy devaient redémarrer : relancer alors avec
+`--accepter-coupure`, en connaissance de cause. S'il échoue après le dépôt, il affiche la commande
+qui remet les fichiers d'avant ; il ne défait rien de lui-même.
 
-- un fichier supprimé ou renommé dans le dépôt reste sur le serveur après le dépôt : le retirer à
-  la main (règles d'alerte, tableaux de bord) ;
-- un service renommé dans le fichier compose laisse son ancien conteneur en marche : l'arrêter et
-  le retirer avant `up -d`. Les volumes ne sont pas touchés ;
-- Prometheus et Grafana ne relisent leurs fichiers qu'au redémarrage ;
-- lancer `docker compose` **toujours depuis `/opt/kalmqa/deploy`**. Lancé depuis un autre chemin
-  qui mène au même dossier, compose croit les fichiers montés déplacés et recrée leurs conteneurs,
-  base et proxy compris : le site est coupé quelques secondes (22 novembre 2026).
+Quatre précautions, apprises en déployant. Le script en applique trois, la dernière reste à la main :
+
+- un fichier supprimé ou renommé dans le dépôt resterait sur le serveur : le script le retire, car
+  il tient la liste de ce qu'il a déposé ;
+- Prometheus, Grafana, la sonde et Alertmanager ne relisent leurs fichiers qu'au redémarrage : le
+  script les relance quand ces fichiers changent ;
+- `docker compose` se lance **toujours depuis `/opt/kalmqa/deploy`**, et le script ne fait pas
+  autrement. Lancé depuis un autre chemin qui mène au même dossier, compose croit les fichiers
+  montés déplacés et recrée leurs conteneurs, base et proxy compris : le site est coupé quelques
+  secondes (22 novembre 2026) ;
+- **à la main** : un service renommé dans le fichier compose laisse son ancien conteneur en
+  marche. L'arrêter et le retirer avant de déployer. Les volumes ne sont pas touchés.
 
 Sauvegarder et restaurer :
 
@@ -167,6 +177,9 @@ Si `gcloud auth application-default login` échoue, Terraform accepte un jeton t
   endroit.
 - **Deux regards** : la supervision du serveur pour ce qui se passe dedans, une visite extérieure
   pour le cas où il tombe entièrement.
+- **Déploiement** : par un script lancé depuis le poste, pas encore depuis GitHub. On ne déploie
+  qu'un commit publié et validé par la CI, après une sauvegarde, et jamais une coupure sans l'avoir
+  acceptée.
 
 ## Incidents vécus (matière d'épisodes)
 
@@ -197,7 +210,9 @@ Chacun est une histoire courte : le symptôme, la fausse piste, la cause, la par
 ## Prochains lots proposés
 
 1. **Tests sur Firefox et Safari** dans Ytosign, puis dans sa CI.
-2. **Déploiement automatique** : la mise à jour du serveur déclenchée depuis GitHub.
-3. **Journal d'accès** du proxy.
-4. **Analyse de sécurité** de l'image et des dépendances dans la CI.
-5. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
+2. **Tests de fumée après un déploiement**, en lecture seule, et retour à la version précédente
+   s'ils échouent. Le script y gagnerait aussi de repérer un conteneur resté d'un service renommé.
+3. **Déploiement déclenché depuis GitHub**, une fois décidé l'accès de GitHub au serveur.
+4. **Journal d'accès** du proxy.
+5. **Analyse de sécurité** de l'image et des dépendances dans la CI.
+6. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
