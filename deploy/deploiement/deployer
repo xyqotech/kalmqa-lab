@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+#
+# deployer — mettre le serveur au niveau du dépôt, dans l'ordre.
+#
+# À lancer depuis le poste, à la racine du dépôt :
+#
+#   deploy/deploiement/deployer --simuler    montre ce qui changerait, n'applique rien
+#   deploy/deploiement/deployer              montre, demande « oui », puis déploie
+#
+# Ce script-ci fait la partie du poste :
+#   - il ne laisse partir qu'un commit publié, que la CI a validé ;
+#   - il dépose une archive de ce commit sur le serveur (deploy/ et monitoring/,
+#     jamais un fichier .env : ils ne sont pas dans Git) ;
+#   - il lance « appliquer » sur le serveur, qui fait le reste dans l'ordre :
+#     sauvegarde, images, fichiers, simulation, docker compose up, santé, bilan ;
+#   - il vérifie enfin le site de l'extérieur.
+#
+# Options :
+#   --simuler            aperçu seulement ; possible depuis une branche
+#   --accepter-coupure   accepter que la base ou le proxy redémarrent (site coupé
+#                        quelques secondes)
+#   --malgre-la-ci       déployer un commit que la CI n'a pas (encore) validé
+#   --oui                ne pas demander de confirmation
+#
+# La connexion au serveur est celle de « terraform output » : aucun nom de
+# machine, de projet ni d'adresse n'est écrit ici.
+
+set -euo pipefail
+
+SIMULER=non
+COUPURE=non
+MALGRE_LA_CI=non
+OUI=non
+for option in "$@"; do
+  case "$option" in
+    --simuler) SIMULER=oui ;;
+    --accepter-coupure) COUPURE=oui ;;
+    --malgre-la-ci) MALGRE_LA_CI=oui ;;
+    --oui) OUI=oui ;;
+    *)
+      sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'
+      exit 2
+      ;;
+  esac
+done
+
+titre() { printf '\n== %s\n' "$*"; }
+arret() {
+  printf '\nARRÊT : %s\n' "$*" >&2
+  exit 1
+}
+# Ce qui interdit un déploiement n'interdit pas un aperçu.
+refus() {
+  if [ "$SIMULER" = oui ]; then echo "  (interdirait un vrai déploiement) $*"; else arret "$*"; fi
+}
+
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+
+titre "Ce qui part : un commit publié"
+if [ -n "$(git status --porcelain -- deploy monitoring)" ]; then
+  arret "deploy/ ou monitoring/ contiennent des modifications non commitées. On n'envoie que ce qui est dans Git."
+fi
+git fetch -q origin main
+COMMIT=$(git rev-parse HEAD)
+git log --format='  %h %s' -1
+if [ "$COMMIT" != "$(git rev-parse origin/main)" ]; then
+  refus "ce commit n'est pas la tête de la branche main publiée."
+fi
+
+titre "La CI de ce commit"
+if [ "$MALGRE_LA_CI" = oui ]; then
+  echo "  non consultée (--malgre-la-ci)"
+else
+  PASSAGES=$(gh run list --commit "$COMMIT" --json name,status,conclusion --jq '.[] | "\(.name) : \(.status) \(.conclusion)"') ||
+    arret "impossible de lire la CI (gh). Pour s'en passer : --malgre-la-ci."
+  if [ -z "$PASSAGES" ]; then
+    refus "la CI n'a pas tourné sur ce commit."
+  else
+    printf '%s\n' "$PASSAGES" | sed 's/^/  /'
+    if printf '%s\n' "$PASSAGES" | grep -q -v ' : completed success$'; then
+      refus "la CI n'est pas verte sur ce commit."
+    fi
+  fi
+fi
+
+# La commande de connexion et le nom du site, tels que Terraform les connaît.
+read -r -a CONNEXION <<<"$(terraform -chdir=terraform output -raw connexion_ssh)"
+SITE=$(terraform -chdir=terraform output -raw enregistrement_dns | awk '{ print $1 }')
+if [ "${#CONNEXION[@]}" -lt 4 ] || [ -z "$SITE" ]; then arret "terraform output ne donne pas la connexion au serveur."; fi
+
+sur_le_serveur() { "${CONNEXION[@]}" --quiet --command "$1"; }
+
+# L'archive arrive dans un dossier que seul root peut lire, vidé à chaque fois.
+ARRIVEE=/opt/kalmqa-sauvegardes/depot
+
+titre "Dépôt de l'archive sur le serveur (rien n'est encore appliqué)"
+git archive --format=tar "$COMMIT" deploy monitoring |
+  sur_le_serveur "sudo sh -c 'rm -rf $ARRIVEE && mkdir -p $ARRIVEE && tar -xf - -C $ARRIVEE --no-same-owner --no-same-permissions'"
+echo "  fait"
+
+titre "Aperçu"
+sur_le_serveur "sudo MODE=apercu COMMIT=$COMMIT bash $ARRIVEE/deploy/deploiement/appliquer $ARRIVEE" </dev/null
+
+if [ "$SIMULER" = oui ]; then
+  exit 0
+fi
+
+if [ "$OUI" != oui ]; then
+  printf '\nDéployer ce commit sur %s ? Taper « oui » pour continuer : ' "$SITE"
+  read -r REPONSE
+  if [ "$REPONSE" != oui ]; then arret "abandon. Rien n'a été changé."; fi
+fi
+
+titre "Déploiement"
+sur_le_serveur "sudo MODE=appliquer COUPURE=$COUPURE COMMIT=$COMMIT bash $ARRIVEE/deploy/deploiement/appliquer $ARRIVEE" </dev/null
+
+titre "Le site vu de l'extérieur"
+for essai in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://$SITE/healthz" || true)
+  if [ "$CODE" = 200 ]; then
+    echo "  https://$SITE/healthz répond 200"
+    exit 0
+  fi
+  echo "  essai $essai : code ${CODE:-aucun}"
+  sleep 5
+done
+arret "https://$SITE/healthz ne répond pas 200 depuis l'extérieur, alors que le serveur se dit en bonne santé. Regarder le proxy et le DNS."

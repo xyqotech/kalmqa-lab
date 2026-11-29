@@ -1,0 +1,344 @@
+#!/usr/bin/env bash
+#
+# appliquer — la moitié du déploiement qui tourne SUR LE SERVEUR.
+#
+# On ne lance pas ce script à la main : « deployer », sur le poste, dépose une
+# archive du dépôt sur le serveur, puis l'appelle. Il compare ce qui vient
+# d'arriver à ce qui tourne, et selon le mode :
+#
+#   MODE=apercu     il montre ce qui changerait, et ne change rien ;
+#   MODE=appliquer  il déploie, dans l'ordre, en s'arrêtant au premier doute.
+#
+# L'ordre, et pourquoi :
+#   1. état de départ       on note ce qui tourne, pour comparer à la fin ;
+#   2. sauvegarde           avant de toucher à quoi que ce soit ;
+#   3. images               téléchargées AVANT d'arrêter l'ancienne version : une
+#                           image introuvable arrête tout ici, sans coupure ;
+#   4. copie des fichiers   de quoi revenir en arrière ;
+#   5. dépôt des fichiers   les fichiers retirés du dépôt le sont aussi ici ;
+#   6. simulation           docker compose dit ce qu'il recréerait ; si c'est la
+#                           base ou le proxy, on s'arrête (sauf accord donné) ;
+#   7. docker compose up    depuis le dossier habituel, jamais un autre ;
+#   8. relances             Prometheus, Grafana… ne relisent leurs fichiers
+#                           qu'au redémarrage ;
+#   9. santé                on attend que chaque service soit en marche ;
+#  10. bilan                versions en service, données toujours là.
+
+set -euo pipefail
+
+DEPOT=${1:?"usage : appliquer <dossier où l'archive a été extraite>"}
+MODE=${MODE:-apercu}
+# « oui » : le mainteneur accepte que la base ou le proxy redémarrent (site coupé quelques secondes).
+COUPURE=${COUPURE:-non}
+COMMIT=${COMMIT:-inconnu}
+
+# Ces réglages ne changent que pour répéter le script ailleurs que sur le serveur.
+RACINE=${RACINE:-/opt/kalmqa}
+FICHIER=${FICHIER:-compose.prod.yaml}
+COPIES=${COPIES:-/opt/kalmqa-sauvegardes}
+SAUVEGARDER=${SAUVEGARDER:-systemctl start kalmqa-sauvegarde.service}
+
+# La liste des fichiers que ce script a déposés la dernière fois. Elle sert à
+# reconnaître un fichier retiré du dépôt : sans elle, il resterait ici pour toujours.
+MANIFESTE="$RACINE/.deploiement-manifeste"
+
+TRAVAIL=$(mktemp -d)
+trap 'rm -rf "$TRAVAIL"' EXIT
+
+titre() { printf '\n== %s\n' "$*"; }
+arret() {
+  printf '\nARRÊT : %s\n' "$*" >&2
+  exit 1
+}
+
+# docker compose se lance TOUJOURS depuis ce dossier, sous ce nom-là. Lancé depuis
+# un autre chemin vers le même dossier, il croit les fichiers montés déplacés et
+# recrée leurs conteneurs, base comprise. L'entrée standard est fermée : sans
+# cela, « exec » avalerait la suite d'un script reçu par SSH.
+compose() { (cd "$RACINE/deploy" && docker compose -f "$FICHIER" "$@" </dev/null); }
+
+# Les fichiers que le dépôt fournit, dans le dossier $1. Deux sortes de fichiers
+# n'appartiennent qu'au serveur et ne sont jamais comparés, copiés ni retirés :
+# les réglages (.env) et la mesure écrite par la sauvegarde.
+fichiers() {
+  (cd "$1" && find deploy monitoring -type f) |
+    grep -v -E '^deploy/sauvegarde/metriques/[^/]*\.prom$' |
+    awk '!/^deploy\/\.env(\.[^\/]*)?$/ || /\.example$/' |
+    sort
+}
+
+empreintes() { (cd "$1" && fichiers "$1" | xargs -r sha256sum); }
+
+# Écrit dans $TRAVAIL/differences une ligne par fichier qui change :
+#   nouveau <fichier> | modifie <fichier> | absent <fichier>   (absent : ici, plus dans le dépôt)
+comparer() {
+  empreintes "$RACINE" >"$TRAVAIL/avant"
+  empreintes "$DEPOT" >"$TRAVAIL/apres"
+  awk 'NR == FNR { avant[$2] = $1; next }
+       { if (!($2 in avant)) print "nouveau " $2; else if (avant[$2] != $1) print "modifie " $2; vu[$2] = 1 }
+       END { for (f in avant) if (!(f in vu)) print "absent " f }' "$TRAVAIL/avant" "$TRAVAIL/apres" |
+    sort -k2 >"$TRAVAIL/differences"
+  # Un fichier « absent » que ce script n'a jamais déposé reste en place : il ne change rien.
+  while read -r sorte f; do
+    if [ "$sorte" != absent ] || deja_depose "$f"; then echo "$sorte $f"; fi
+  done <"$TRAVAIL/differences" >"$TRAVAIL/changements"
+}
+
+deja_depose() { [ -f "$MANIFESTE" ] && grep -q -x -F "$1" "$MANIFESTE"; }
+
+montrer_les_fichiers() {
+  if [ ! -s "$TRAVAIL/differences" ]; then
+    echo "  aucun fichier ne change"
+    return
+  fi
+  while read -r sorte f; do
+    case "$sorte" in
+      nouveau) echo "  + $f" ;;
+      modifie) echo "  ~ $f" ;;
+      absent)
+        if deja_depose "$f"; then
+          echo "  - $f (retiré : il n'est plus dans le dépôt)"
+        else
+          echo "  ? $f (présent ici, jamais déposé par ce script : laissé en place)"
+        fi
+        ;;
+    esac
+  done <"$TRAVAIL/differences"
+}
+
+# « service image », une ligne par service du fichier $1, tel que docker compose le lit.
+images_par_service() {
+  (cd "$RACINE/deploy" && docker compose --project-directory "$RACINE/deploy" -f "$1" config </dev/null 2>/dev/null) |
+    awk '/^services:/ { dans = 1; next }
+         /^[^ ]/ { dans = 0 }
+         dans && /^  [^ ]/ { service = $1; sub(/:$/, "", service) }
+         dans && /^    image:/ { print service, $2 }' |
+    sort
+}
+
+montrer_les_images() {
+  images_par_service "$RACINE/deploy/$FICHIER" >"$TRAVAIL/services-avant"
+  images_par_service "$DEPOT/deploy/$FICHIER" >"$TRAVAIL/services-apres"
+  if [ ! -s "$TRAVAIL/services-avant" ] || [ ! -s "$TRAVAIL/services-apres" ]; then
+    arret "docker compose ne lit pas l'un des deux fichiers $FICHIER (celui en place, ou celui de l'archive)."
+  fi
+  awk '{ print $2 }' "$TRAVAIL/services-avant" | sort -u >"$TRAVAIL/images-avant"
+  awk '{ print $2 }' "$TRAVAIL/services-apres" | sort -u >"$TRAVAIL/images-apres"
+  # Un service dont l'image change sera recréé, que la simulation le voie ou non.
+  comm -13 "$TRAVAIL/services-avant" "$TRAVAIL/services-apres" | awk '{ print $1 }' | sort -u >"$TRAVAIL/image-changee"
+  if cmp -s "$TRAVAIL/images-avant" "$TRAVAIL/images-apres"; then
+    echo "  aucune image ne change"
+    return
+  fi
+  comm -23 "$TRAVAIL/images-avant" "$TRAVAIL/images-apres" | sed 's/^/  retirée  : /'
+  comm -13 "$TRAVAIL/images-avant" "$TRAVAIL/images-apres" | sed 's/^/  nouvelle : /'
+}
+
+# Demande à docker compose ce qu'il recréerait avec le fichier $1, sans le faire.
+# Résultat : les noms des conteneurs concernés dans $TRAVAIL/recrees.
+PLAN_INCOMPLET=non
+prevoir() {
+  local sortie
+  sortie=$(cd "$RACINE/deploy" && docker compose --dry-run --project-directory "$RACINE/deploy" -f "$1" up -d </dev/null 2>&1) || true
+  if printf '%s\n' "$sortie" | grep -q -i -E 'unknown (flag|shorthand)'; then
+    arret "cette version de docker compose ne sait pas simuler (--dry-run) : impossible de prévoir ce qui serait recréé."
+  fi
+  printf '%s\n' "$sortie" | sed -n -E 's/.*Container +([^ ]+) +(Recreate|Create) *$/\1/p' | sort -u >"$TRAVAIL/recrees"
+  # Tant qu'une image du nouveau fichier n'est pas sur le serveur, la simulation
+  # s'arrête sur elle et ne voit pas la suite.
+  PLAN_INCOMPLET=non
+  local image
+  while read -r image; do
+    if ! docker image inspect "$image" >/dev/null 2>&1; then PLAN_INCOMPLET=oui; fi
+  done <"$TRAVAIL/images-apres"
+}
+
+# Recréé : la simulation le dit, ou son image change.
+est_recree() {
+  grep -q -E "[-_]$1[-_][0-9]+\$" "$TRAVAIL/recrees" || grep -q -x -F "$1" "$TRAVAIL/image-changee"
+}
+
+# Les services qui montent un fichier modifié et ne le relisent qu'au redémarrage.
+services_a_relancer() {
+  awk '{ print $2 }' "$TRAVAIL/changements" |
+    sed -n -E 's#^monitoring/(prometheus|grafana|blackbox|alertmanager)/.*#\1#p; s#^deploy/caddy/.*#proxy#p' |
+    sort -u
+}
+
+# Ce qui couperait le site : la base ou le proxy, recréés ou relancés.
+coupures() {
+  local service
+  for service in db proxy; do
+    if est_recree "$service"; then echo "$service (recréé)"; fi
+  done
+  if services_a_relancer | grep -q -x proxy && ! est_recree proxy; then echo "proxy (relancé)"; fi
+}
+
+montrer_le_plan() {
+  local service
+  if [ ! -s "$TRAVAIL/recrees" ] && [ ! -s "$TRAVAIL/image-changee" ]; then
+    echo "  aucun conteneur recréé"
+  fi
+  sed 's/^/  recréé  : /' "$TRAVAIL/recrees"
+  while read -r service; do
+    if ! grep -q -E "[-_]${service}[-_][0-9]+\$" "$TRAVAIL/recrees"; then echo "  recréé  : $service (son image change)"; fi
+  done <"$TRAVAIL/image-changee"
+  for service in $(services_a_relancer); do
+    if ! est_recree "$service"; then echo "  relancé : $service (ses fichiers ont changé)"; fi
+  done
+  if [ "$PLAN_INCOMPLET" = oui ]; then
+    echo "  (liste peut-être incomplète : une nouvelle image n'est pas encore sur le serveur ; la simulation est refaite après son téléchargement)"
+  fi
+  if [ -n "$(coupures)" ]; then
+    echo "  ATTENTION, le site serait coupé quelques secondes : $(coupures | tr '\n' ' ')"
+  fi
+}
+
+etat_des_services() {
+  local id
+  for id in $(compose ps -a -q); do
+    docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{.State.Status}}{{if .State.Health}}/{{.State.Health.Status}}{{end}}' "$id"
+  done | sort
+}
+
+# Comptes, demandes et événements du journal : trois nombres qui ne doivent jamais baisser.
+donnees() {
+  compose exec -T db psql -U signsen -d signsen -At \
+    -c 'select count(*) from users' -c 'select count(*) from envelopes' -c 'select count(*) from events' 2>/dev/null |
+    tr '\n' ' ' || true
+}
+
+attendre_la_sante() {
+  local limite=$((SECONDS + 240)) attendus mauvais
+  attendus=$(compose config --services | wc -l)
+  while :; do
+    mauvais=$(etat_des_services | awk '$3 != "running" && $3 != "running/healthy" { print $1 "=" $3 }' | tr '\n' ' ')
+    if [ -z "$mauvais" ] && [ "$(etat_des_services | wc -l)" -eq "$attendus" ]; then return 0; fi
+    if [ "$SECONDS" -gt "$limite" ]; then
+      echo "  pas en bonne santé après 4 minutes : ${mauvais:-des services manquent}"
+      return 1
+    fi
+    sleep 3
+  done
+}
+
+if [ ! -d "$DEPOT/deploy" ] || [ ! -d "$DEPOT/monitoring" ]; then arret "$DEPOT ne contient pas deploy/ et monitoring/."; fi
+if [ ! -f "$DEPOT/deploy/$FICHIER" ]; then arret "l'archive ne contient pas deploy/$FICHIER."; fi
+if [ ! -f "$RACINE/deploy/$FICHIER" ]; then arret "$RACINE/deploy/$FICHIER est introuvable : ce script met à jour une pile déjà installée."; fi
+
+titre "Ce qui tourne (service, image, état)"
+etat_des_services | sed 's/^/  /'
+echo "  dernier déploiement par ce script : $(cat "$RACINE/.deploiement-dernier" 2>/dev/null || echo aucun)"
+
+comparer
+titre "Fichiers"
+montrer_les_fichiers
+titre "Images"
+montrer_les_images
+titre "Conteneurs"
+prevoir "$DEPOT/deploy/$FICHIER"
+montrer_le_plan
+
+if [ "$MODE" = apercu ]; then
+  titre "Aperçu seulement : rien n'a été changé."
+  exit 0
+fi
+if [ "$MODE" != appliquer ]; then arret "mode inconnu : $MODE"; fi
+
+if [ -n "$(coupures)" ] && [ "$COUPURE" != oui ]; then
+  arret "ce déploiement couperait le site ($(coupures | tr '\n' ' ')). Rien n'a été changé. Pour l'accepter : relancer avec --accepter-coupure."
+fi
+
+titre "1. État de départ"
+DONNEES_AVANT=$(donnees)
+echo "  comptes, demandes, événements : ${DONNEES_AVANT:-illisibles}"
+if [ -z "$DONNEES_AVANT" ]; then arret "la base ne répond pas : on ne déploie pas sur une pile déjà malade."; fi
+
+titre "2. Sauvegarde"
+# shellcheck disable=SC2086  # la commande et ses arguments, un mot chacun
+$SAUVEGARDER || arret "la sauvegarde a échoué. Rien n'a été changé."
+echo "  faite"
+
+titre "3. Images"
+while read -r image; do
+  if docker image inspect "$image" >/dev/null 2>&1; then
+    echo "  déjà là : $image"
+  else
+    docker pull -q "$image" >/dev/null </dev/null || arret "image introuvable : $image. Rien n'a été changé."
+    echo "  téléchargée : $image"
+  fi
+done <"$TRAVAIL/images-apres"
+
+titre "4. Copie des fichiers en place"
+mkdir -p "$COPIES"
+COPIE="$COPIES/fichiers-avant-$(date -u +%Y%m%dT%H%M%SZ).tar"
+(cd "$RACINE" && fichiers "$RACINE" | tar -cf "$COPIE" -T -)
+if [ -f "$MANIFESTE" ]; then cp "$MANIFESTE" "$TRAVAIL/manifeste-avant"; fi
+echo "  $COPIE"
+# On garde les cinq dernières copies.
+find "$COPIES" -maxdepth 1 -name 'fichiers-avant-*.tar' | sort -r | tail -n +6 | while read -r ancienne; do rm -f "$ancienne"; done
+
+RETOUR="Pour revenir aux fichiers d'avant :
+  sudo tar -xf $COPIE -C $RACINE --no-same-owner --no-same-permissions
+  cd $RACINE/deploy && sudo docker compose -f $FICHIER up -d"
+
+titre "5. Dépôt des fichiers"
+(cd "$DEPOT" && tar -cf - deploy monitoring) | (cd "$RACINE" && tar -xf - --no-same-owner --no-same-permissions)
+while read -r sorte f; do
+  if [ "$sorte" = absent ] && deja_depose "$f"; then
+    case "$f" in
+      deploy/* | monitoring/*)
+        rm -f "$RACINE/$f"
+        echo "  retiré : $f"
+        ;;
+    esac
+  fi
+done <"$TRAVAIL/differences"
+fichiers "$DEPOT" >"$MANIFESTE"
+echo "  $(wc -l <"$MANIFESTE") fichiers en place"
+
+titre "6. Simulation"
+prevoir "$RACINE/deploy/$FICHIER"
+montrer_le_plan
+if [ -n "$(coupures)" ] && [ "$COUPURE" != oui ]; then
+  tar -xf "$COPIE" -C "$RACINE" --no-same-owner --no-same-permissions
+  if [ -f "$TRAVAIL/manifeste-avant" ]; then cp "$TRAVAIL/manifeste-avant" "$MANIFESTE"; else rm -f "$MANIFESTE"; fi
+  arret "la simulation annonce une coupure qui n'était pas prévue ($(coupures | tr '\n' ' ')). Les fichiers d'avant sont remis, aucun conteneur n'a été touché. Pour l'accepter : relancer avec --accepter-coupure."
+fi
+
+titre "7. docker compose up"
+compose up -d 2>&1 | sed 's/^/  /' || {
+  echo "$RETOUR"
+  arret "docker compose up a échoué."
+}
+
+titre "8. Relances"
+RELANCES=non
+for service in $(services_a_relancer); do
+  if ! est_recree "$service"; then
+    compose restart "$service" >/dev/null 2>&1
+    echo "  relancé : $service"
+    RELANCES=oui
+  fi
+done
+if [ "$RELANCES" = non ]; then echo "  aucune"; fi
+
+titre "9. Santé"
+if ! attendre_la_sante; then
+  etat_des_services | sed 's/^/  /'
+  echo "$RETOUR"
+  arret "la pile n'est pas en bonne santé. Rien n'est défait automatiquement : lire l'état ci-dessus."
+fi
+echo "  tous les services sont en marche"
+
+titre "10. Bilan"
+etat_des_services | sed 's/^/  /'
+DONNEES_APRES=$(donnees)
+echo "  comptes, demandes, événements : avant $DONNEES_AVANT| après ${DONNEES_APRES:-illisibles}"
+MANQUE=$(echo "$DONNEES_AVANT $DONNEES_APRES" | awk '{ for (i = 1; i <= 3; i++) if ($(i + 3) < $i) print "oui" }')
+if [ -z "$DONNEES_APRES" ] || [ -n "$MANQUE" ]; then
+  echo "$RETOUR"
+  arret "DES DONNÉES MANQUENT après le déploiement. Ne rien relancer : restaurer depuis la sauvegarde de l'étape 2."
+fi
+echo "$COMMIT $(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$RACINE/.deploiement-dernier"
+echo "  déployé : $COMMIT"
