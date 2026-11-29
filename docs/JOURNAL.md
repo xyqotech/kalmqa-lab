@@ -40,7 +40,7 @@ premier nom, volontairement : voir « Décisions prises ».
 | Pile assemblée, démarrée et éprouvée à chaque poussée et pull request | Fait le 29/11, vert sur GitHub : trois scénarios, 7 essais (la pile répond ; un document envoyé par l'API est signé et scellé ; la base tombe puis revient). La réception des notifications n'y est pas couverte | `.github/workflows/pile.yml`, `tests/` |
 | Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Un déploiement qui recrée un conteneur n'a encore été joué qu'en répétition | `deploy/deploiement/` |
 | Tests de fumée après le déploiement, et retour à la version d'avant | Fait le 29/11. La fumée et le contrôle de la supervision ont tourné en production ; la fumée est aussi jouée dans la CI. Le retour n'a été joué qu'en répétition, sur une pile jetable | `deploy/deploiement/fumee` |
-| Déploiement déclenché depuis GitHub | **À faire** | — |
+| Déploiement déclenché depuis GitHub | Fait le 29/11 : un bouton, puis une approbation. Une simulation et un vrai déploiement ont tourné en production. L'action « revenir » n'a pas encore été jouée depuis GitHub | `.github/workflows/deployer.yml`, `terraform/deploiement.tf` |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
 Versions en service : Ytosign `sha-da8252c` (branche `main`, déployée le 16 novembre 2026), Postgres 18.6, Caddy 2.11.9, Prometheus 3.16.0, Alertmanager 0.35.0, node-exporter 1.13.1, Grafana 13.3.1.
@@ -120,6 +120,21 @@ par `deploy/deploiement/deployer --revenir`. Deux limites à garder en tête :
 Les tests de fumée se lancent aussi seuls, à tout moment, sans rien modifier :
 `deploy/deploiement/fumee https://<le site>`.
 
+Déployer depuis GitHub, sans le poste : c'est le même script, lancé par le workflow « Déployer ».
+
+1. Onglet Actions du dépôt, « Déployer », « Run workflow », sur `main`. Choisir l'action :
+   `simuler` (par défaut), `deployer` ou `revenir`.
+2. Le passage se met en attente. L'ouvrir, « Review deployments », cocher « production »,
+   « Approve and deploy ». « Reject » l'annule sans qu'aucune étape n'ait tourné.
+
+Rien ne part sans ces deux gestes. Le journal du passage est public, comme le dépôt : il ne
+montre que les étapes, les fichiers changés et les verdicts. Pour le détail, relancer depuis le
+poste. Depuis GitHub, un déploiement qui tourne mal fait échouer le passage et ne défait rien :
+revenir en arrière est un autre passage, à lancer et à approuver.
+
+Fermer cette porte : vider `github_repository_id` dans `terraform.tfvars` puis `terraform apply`,
+et supprimer l'environnement « production » dans les réglages du dépôt.
+
 Quatre précautions, apprises en déployant. Le script en applique trois, et signale la dernière :
 
 - un fichier supprimé ou renommé dans le dépôt resterait sur le serveur : le script le retire, car
@@ -192,13 +207,19 @@ Si `gcloud auth application-default login` échoue, Terraform accepte un jeton t
   endroit.
 - **Deux regards** : la supervision du serveur pour ce qui se passe dedans, une visite extérieure
   pour le cas où il tombe entièrement.
-- **Déploiement** : par un script lancé depuis le poste, pas encore depuis GitHub. On ne déploie
+- **Déploiement** : par un script, lancé depuis le poste ou par le workflow de GitHub. On ne déploie
   qu'un commit publié et validé par la CI, après une sauvegarde, et jamais une coupure sans l'avoir
   acceptée. Un déploiement n'est terminé que si les tests de fumée passent. Le retour en arrière
   se décide devant l'écran, et ne touche jamais à la base.
 - **Tests de fumée** : en lecture seule et sans clé, pour pouvoir tourner sur la production. Pas de
   parcours complet de signature en production : il enverrait de vrais e-mails et laisserait des
   documents d'essai parmi les vrais. Ce parcours-là se joue dans la CI, sur une pile jetable.
+- **Déploiement depuis GitHub** : GitHub entre sur le serveur sans clé stockée, par une identité
+  fédérée que Google n'accepte que pour ce dépôt, la branche `main` et l'environnement
+  « production ». Choix assumé : cela fait du compte GitHub une seconde clé du serveur. En
+  échange, rien ne part sans un lancement à la main puis une approbation, et jamais à chaque
+  fusion. Le journal, public, est filtré : on y dit ce qu'on montre, on ne cherche pas ce qu'il
+  faudrait cacher.
 
 ## Incidents vécus (matière d'épisodes)
 
@@ -232,7 +253,7 @@ Chacun est une histoire courte : le symptôme, la fausse piste, la cause, la par
 2. **Un premier changement de version de Ytosign par le script** : ce sera le vrai essai de la
    recréation d'un conteneur en production. À faire d'abord sur une pile jetable : répéter un
    retour en arrière entre deux versions de l'application.
-3. **Déploiement déclenché depuis GitHub**, une fois décidé l'accès de GitHub au serveur.
-4. **Journal d'accès** du proxy.
-5. **Analyse de sécurité** de l'image et des dépendances dans la CI.
-6. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
+3. **Journal d'accès** du proxy.
+4. **Analyse de sécurité** de l'image et des dépendances dans la CI.
+5. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
+6. **Une fiche** sur le déploiement : le script, la fumée, le retour, le bouton dans GitHub.

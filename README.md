@@ -15,7 +15,7 @@ Où en est le projet et ce qui a été décidé : [docs/JOURNAL.md](docs/JOURNAL
 | `monitoring/` | Configuration Prometheus, sonde, tableaux de bord Grafana, alertes et leur envoi | Écrit et validé |
 | `terraform/` | Le serveur cloud, son réseau, son pare-feu, son adresse, le bucket des sauvegardes, la visite extérieure | Appliqué : le serveur existe |
 | `tests/` | Trois scénarios joués contre la pile démarrée : elle répond ; un document envoyé par l'API est signé et scellé ; la base tombe puis revient | Verts dans la CI |
-| `.github/workflows/` | À chaque poussée : les contrôles statiques (Terraform, scripts, règles d'alerte, fichiers compose), puis la pile assemblée et ses scénarios | En service |
+| `.github/workflows/` | À chaque poussée : les contrôles statiques (Terraform, scripts, règles d'alerte, fichiers compose), puis la pile assemblée et ses scénarios. Sur un bouton et une approbation : le déploiement | En service |
 | `docs/` | Une fiche par épisode | Fiches 01 à 03 |
 
 ## Lot 1 — la supervision en local
