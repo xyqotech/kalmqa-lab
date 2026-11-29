@@ -1,6 +1,6 @@
 # Journal de bord KalmQA
 
-> Dernière mise à jour : 29 novembre 2026.
+> Dernière mise à jour : 30 novembre 2026.
 > Ce journal dit où en est le projet, ce qui a été décidé et comment l'exploiter.
 > Il ne contient ni secret, ni adresse, ni identifiant de compte.
 
@@ -39,7 +39,7 @@ premier nom, volontairement : voir « Décisions prises ».
 | Contrôles statiques à chaque poussée et pull request | Fait le 29/11, verts sur GitHub : Terraform, scripts shell, règles d'alerte, fichiers Compose. Ils lisent les fichiers sans démarrer la pile | `.github/workflows/controles.yml` |
 | Pile assemblée, démarrée et éprouvée à chaque poussée et pull request | Fait le 29/11, vert sur GitHub : trois scénarios, 7 essais (la pile répond ; un document envoyé par l'API est signé et scellé ; la base tombe puis revient). La réception des notifications n'y est pas couverte | `.github/workflows/pile.yml`, `tests/` |
 | Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Un déploiement qui recrée un conteneur n'a encore été joué qu'en répétition | `deploy/deploiement/` |
-| Tests de fumée après le déploiement, et retour à la version d'avant | Fait le 29/11. La fumée et le contrôle de la supervision ont tourné en production ; la fumée est aussi jouée dans la CI. Le retour n'a été joué qu'en répétition, sur une pile jetable | `deploy/deploiement/fumee` |
+| Tests de fumée après le déploiement, et retour à la version d'avant | Fait le 29/11. La fumée et le contrôle de la supervision ont tourné en production ; la fumée est aussi jouée dans la CI. Le retour n'a été joué qu'en répétition, sur une pile jetable : le 30/11 entre trois versions de Ytosign, dans les deux sens, données intactes | `deploy/deploiement/fumee` |
 | Déploiement déclenché depuis GitHub | Fait le 29/11 : un bouton, puis une approbation. Une simulation et un vrai déploiement ont tourné en production. L'action « revenir » n'a pas encore été jouée depuis GitHub | `.github/workflows/deployer.yml`, `terraform/deploiement.tf` |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
@@ -114,7 +114,12 @@ nouveau les fichiers d'avant, donc aussi les images d'avant. Plus tard, la même
 par `deploy/deploiement/deployer --revenir`. Deux limites à garder en tête :
 
 - le script ne restaure jamais la base. Si une nouvelle version de Ytosign l'a modifiée, l'ancienne
-  peut ne pas redémarrer dessus : la décision se prend alors à tête reposée, avec la sauvegarde ;
+  peut ne pas redémarrer dessus : la décision se prend alors à tête reposée, avec la sauvegarde.
+  Répété le 30 novembre 2026 : entre les versions publiées jusqu'ici, l'ancienne redémarre et
+  fonctionne sur la base de la nouvelle, parce que leurs migrations n'ont fait qu'ajouter des
+  tables et des colonnes. Une migration qui en supprimerait ou en renommerait une casserait ce
+  retour : à regarder avant chaque changement de version. Pendant un retour, ce que l'ancienne
+  version ne sait pas faire s'arrête ;
 - on ne défait que le dernier déploiement, une seule fois.
 
 Les tests de fumée se lancent aussi seuls, à tout moment, sans rien modifier :
@@ -251,8 +256,8 @@ Chacun est une histoire courte : le symptôme, la fausse piste, la cause, la par
 
 1. **Tests sur Firefox et Safari** dans Ytosign, puis dans sa CI.
 2. **Un premier changement de version de Ytosign par le script** : ce sera le vrai essai de la
-   recréation d'un conteneur en production. À faire d'abord sur une pile jetable : répéter un
-   retour en arrière entre deux versions de l'application.
+   recréation d'un conteneur en production. La répétition sur une pile jetable est faite
+   (30 novembre 2026) ; avant de changer de version, lire ce que la nouvelle fait à la base.
 3. **Journal d'accès** du proxy.
 4. **Analyse de sécurité** de l'image et des dépendances dans la CI.
 5. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
