@@ -1,6 +1,6 @@
 # Journal de bord KalmQA
 
-> Dernière mise à jour : 23 novembre 2026.
+> Dernière mise à jour : 29 novembre 2026.
 > Ce journal dit où en est le projet, ce qui a été décidé et comment l'exploiter.
 > Il ne contient ni secret, ni adresse, ni identifiant de compte.
 
@@ -36,6 +36,7 @@ premier nom, volontairement : voir « Décisions prises ».
 | Envoi des alertes par e-mail | Fait le 22/11 ; chaîne validée en local, e-mails d'essai reçus en production | `monitoring/alertmanager/`, `monitoring/prometheus/rules*/` |
 | Vérification du site depuis l'extérieur | Fait le 22/11, appliqué | `terraform/alertes.tf` |
 | Première application branchée sur l'API | Vérifié le 23/11 en production, parcours nominal : un document de 3 pages envoyé, signé par deux personnes et scellé ; 8 notifications envoyées, 8 acceptées au premier essai | — |
+| Contrôles statiques à chaque poussée et pull request | Fait le 29/11, verts sur GitHub : Terraform, scripts shell, règles d'alerte, fichiers Compose. Ils lisent les fichiers sans démarrer la pile | `.github/workflows/controles.yml` |
 | Déploiement automatique | **À faire** | — |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
