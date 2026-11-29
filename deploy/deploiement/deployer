@@ -6,21 +6,28 @@
 #
 #   deploy/deploiement/deployer --simuler    montre ce qui changerait, n'applique rien
 #   deploy/deploiement/deployer              montre, demande « oui », puis déploie
+#   deploy/deploiement/deployer --revenir    défait le dernier déploiement
 #
 # Ce script-ci fait la partie du poste :
 #   - il ne laisse partir qu'un commit publié, que la CI a validé ;
 #   - il dépose une archive de ce commit sur le serveur (deploy/ et monitoring/,
 #     jamais un fichier .env : ils ne sont pas dans Git) ;
 #   - il lance « appliquer » sur le serveur, qui fait le reste dans l'ordre :
-#     sauvegarde, images, fichiers, simulation, docker compose up, santé, bilan ;
-#   - il vérifie enfin le site de l'extérieur.
+#     sauvegarde, images, fichiers, simulation, docker compose up, santé,
+#     supervision, bilan ;
+#   - il joue les tests de fumée de l'extérieur (« fumee ») ;
+#   - si le serveur ou la fumée disent que ça ne va pas, il propose de revenir à
+#     la version d'avant. Il ne restaure jamais la base : cela reste une décision
+#     prise à tête reposée, avec la sauvegarde.
 #
 # Options :
-#   --simuler            aperçu seulement ; possible depuis une branche
-#   --accepter-coupure   accepter que la base ou le proxy redémarrent (site coupé
-#                        quelques secondes)
-#   --malgre-la-ci       déployer un commit que la CI n'a pas (encore) validé
-#   --oui                ne pas demander de confirmation
+#   --simuler              aperçu seulement ; possible depuis une branche
+#   --revenir              remettre les fichiers d'avant le dernier déploiement
+#   --accepter-coupure     accepter que la base ou le proxy redémarrent (site
+#                          coupé quelques secondes)
+#   --retour-automatique   en cas d'échec, revenir en arrière sans demander
+#   --malgre-la-ci         déployer un commit que la CI n'a pas (encore) validé
+#   --oui                  ne pas demander de confirmation avant de déployer
 #
 # La connexion au serveur est celle de « terraform output » : aucun nom de
 # machine, de projet ni d'adresse n'est écrit ici.
@@ -28,17 +35,21 @@
 set -euo pipefail
 
 SIMULER=non
+REVENIR=non
 COUPURE=non
+RETOUR_AUTOMATIQUE=non
 MALGRE_LA_CI=non
 OUI=non
 for option in "$@"; do
   case "$option" in
     --simuler) SIMULER=oui ;;
+    --revenir) REVENIR=oui ;;
     --accepter-coupure) COUPURE=oui ;;
+    --retour-automatique) RETOUR_AUTOMATIQUE=oui ;;
     --malgre-la-ci) MALGRE_LA_CI=oui ;;
     --oui) OUI=oui ;;
     *)
-      sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'
       exit 2
       ;;
   esac
@@ -49,12 +60,13 @@ arret() {
   printf '\nARRÊT : %s\n' "$*" >&2
   exit 1
 }
-# Ce qui interdit un déploiement n'interdit pas un aperçu.
+# Ce qui interdit un déploiement n'interdit ni un aperçu, ni un retour en arrière.
 refus() {
-  if [ "$SIMULER" = oui ]; then echo "  (interdirait un vrai déploiement) $*"; else arret "$*"; fi
+  if [ "$SIMULER" = oui ] || [ "$REVENIR" = oui ]; then echo "  (interdirait un vrai déploiement) $*"; else arret "$*"; fi
 }
 
-cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+ICI=$(cd "$(dirname "$0")" && pwd)
+cd "$(git -C "$ICI" rev-parse --show-toplevel)"
 
 titre "Ce qui part : un commit publié"
 if [ -n "$(git status --porcelain -- deploy monitoring)" ]; then
@@ -68,8 +80,8 @@ if [ "$COMMIT" != "$(git rev-parse origin/main)" ]; then
 fi
 
 titre "La CI de ce commit"
-if [ "$MALGRE_LA_CI" = oui ]; then
-  echo "  non consultée (--malgre-la-ci)"
+if [ "$MALGRE_LA_CI" = oui ] || [ "$REVENIR" = oui ]; then
+  echo "  non consultée"
 else
   PASSAGES=$(gh run list --commit "$COMMIT" --json name,status,conclusion --jq '.[] | "\(.name) : \(.status) \(.conclusion)"') ||
     arret "impossible de lire la CI (gh). Pour s'en passer : --malgre-la-ci."
@@ -83,45 +95,109 @@ else
   fi
 fi
 
-# La commande de connexion et le nom du site, tels que Terraform les connaît.
-read -r -a CONNEXION <<<"$(terraform -chdir=terraform output -raw connexion_ssh)"
-SITE=$(terraform -chdir=terraform output -raw enregistrement_dns | awk '{ print $1 }')
-if [ "${#CONNEXION[@]}" -lt 4 ] || [ -z "$SITE" ]; then arret "terraform output ne donne pas la connexion au serveur."; fi
+# La commande de connexion et l'adresse du site, tels que Terraform les connaît.
+# Les deux variables KALMQA_* ne servent qu'à répéter ce script contre un faux serveur.
+if [ -n "${KALMQA_CONNEXION:-}" ]; then
+  read -r -a CONNEXION <<<"$KALMQA_CONNEXION"
+  ADRESSE=${KALMQA_SITE:?"KALMQA_SITE doit accompagner KALMQA_CONNEXION"}
+else
+  read -r -a CONNEXION <<<"$(terraform -chdir=terraform output -raw connexion_ssh)"
+  ADRESSE="https://$(terraform -chdir=terraform output -raw enregistrement_dns | awk '{ print $1 }')"
+  if [ "${#CONNEXION[@]}" -lt 4 ] || [ "$ADRESSE" = "https://" ]; then arret "terraform output ne donne pas la connexion au serveur."; fi
+fi
 
 sur_le_serveur() { "${CONNEXION[@]}" --quiet --command "$1"; }
 
 # L'archive arrive dans un dossier que seul root peut lire, vidé à chaque fois.
 ARRIVEE=/opt/kalmqa-sauvegardes/depot
+JOURNAL=$(mktemp)
+trap 'rm -f "$JOURNAL"' EXIT
+
+# Lance « appliquer » dans le mode $1 et retient le mot d'état de sa dernière ligne.
+ETAT=""
+appliquer() {
+  sur_le_serveur "sudo MODE=$1 COUPURE=$COUPURE COMMIT=$COMMIT bash $ARRIVEE/deploy/deploiement/appliquer $ARRIVEE" </dev/null 2>&1 |
+    tee "$JOURNAL" | grep -v '^ETAT_DU_DEPLOIEMENT=' || true
+  ETAT=$(sed -n 's/^ETAT_DU_DEPLOIEMENT=//p' "$JOURNAL" | tail -n 1)
+}
+
+fumee() { "$ICI/fumee" --attendre 60 "$ADRESSE"; }
+
+revenir() {
+  titre "Retour à la version d'avant"
+  appliquer revenir
+  case "$ETAT" in
+    revenu) ;;
+    rien_change) arret "le retour en arrière ne s'est pas fait, et rien n'a été changé. Lire le message ci-dessus." ;;
+    *) arret "le retour en arrière n'a pas abouti (état : ${ETAT:-inconnu}). Il faut intervenir à la main sur le serveur." ;;
+  esac
+  titre "Tests de fumée après le retour"
+  fumee || arret "le serveur est revenu aux fichiers d'avant, mais la fumée échoue encore. Regarder le serveur."
+  echo
+  echo "Le serveur est revenu à la version d'avant."
+}
+
+# Quelque chose ne va pas après le déploiement : revenir, si on le veut.
+proposer_le_retour() {
+  printf '\n!! %s\n' "$1"
+  if [ "$RETOUR_AUTOMATIQUE" != oui ]; then
+    if [ "$OUI" = oui ]; then
+      arret "$1 Rien n'est défait : personne pour en décider, et pas de --retour-automatique. Pour revenir : deploy/deploiement/deployer --revenir"
+    fi
+    printf "Revenir à la version d'avant ? Taper « oui » : "
+    read -r REPONSE || REPONSE=""
+    if [ "$REPONSE" != oui ]; then
+      arret "laissé en l'état, à votre demande. Pour revenir plus tard : deploy/deploiement/deployer --revenir"
+    fi
+  fi
+  revenir
+  # Le serveur va de nouveau bien, mais le déploiement demandé n'a pas eu lieu.
+  exit 1
+}
 
 titre "Dépôt de l'archive sur le serveur (rien n'est encore appliqué)"
 git archive --format=tar "$COMMIT" deploy monitoring |
   sur_le_serveur "sudo sh -c 'rm -rf $ARRIVEE && mkdir -p $ARRIVEE && tar -xf - -C $ARRIVEE --no-same-owner --no-same-permissions'"
 echo "  fait"
 
+if [ "$REVENIR" = oui ]; then
+  if [ "$OUI" != oui ]; then
+    printf '\nDéfaire le dernier déploiement sur %s ? Taper « oui » pour continuer : ' "$ADRESSE"
+    read -r REPONSE || REPONSE=""
+    if [ "$REPONSE" != oui ]; then arret "abandon. Rien n'a été changé."; fi
+  fi
+  revenir
+  exit 0
+fi
+
 titre "Aperçu"
-sur_le_serveur "sudo MODE=apercu COMMIT=$COMMIT bash $ARRIVEE/deploy/deploiement/appliquer $ARRIVEE" </dev/null
+appliquer apercu
+if [ "$ETAT" != apercu ]; then arret "l'aperçu n'a pas abouti. Rien n'a été changé."; fi
 
 if [ "$SIMULER" = oui ]; then
   exit 0
 fi
 
 if [ "$OUI" != oui ]; then
-  printf '\nDéployer ce commit sur %s ? Taper « oui » pour continuer : ' "$SITE"
-  read -r REPONSE
+  printf '\nDéployer ce commit sur %s ? Taper « oui » pour continuer : ' "$ADRESSE"
+  read -r REPONSE || REPONSE=""
   if [ "$REPONSE" != oui ]; then arret "abandon. Rien n'a été changé."; fi
 fi
 
 titre "Déploiement"
-sur_le_serveur "sudo MODE=appliquer COUPURE=$COUPURE COMMIT=$COMMIT bash $ARRIVEE/deploy/deploiement/appliquer $ARRIVEE" </dev/null
+appliquer appliquer
+case "$ETAT" in
+  reussi) ;;
+  a_defaire) proposer_le_retour "Le déploiement a changé le serveur, et il n'est pas en bon état." ;;
+  donnees_manquantes) arret "des données manquent après le déploiement. Ne rien relancer, ne pas revenir en arrière : restaurer depuis la sauvegarde (voir docs/JOURNAL.md)." ;;
+  rien_change) arret "le déploiement s'est arrêté avant de rien changer. Lire le message ci-dessus." ;;
+  *) arret "le déploiement s'est interrompu sans dire où il en était (connexion coupée ?). Vérifier le serveur avant de relancer." ;;
+esac
 
-titre "Le site vu de l'extérieur"
-for essai in 1 2 3 4 5 6 7 8 9 10 11 12; do
-  CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://$SITE/healthz" || true)
-  if [ "$CODE" = 200 ]; then
-    echo "  https://$SITE/healthz répond 200"
-    exit 0
-  fi
-  echo "  essai $essai : code ${CODE:-aucun}"
-  sleep 5
-done
-arret "https://$SITE/healthz ne répond pas 200 depuis l'extérieur, alors que le serveur se dit en bonne santé. Regarder le proxy et le DNS."
+titre "Tests de fumée, de l'extérieur"
+if ! fumee; then
+  proposer_le_retour "Le serveur se dit en bonne santé, mais les tests de fumée échouent."
+fi
+
+echo
+echo "Déploiement terminé : le serveur est au niveau du commit $(git log --format=%h -1)."

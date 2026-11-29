@@ -7,7 +7,9 @@
 # d'arriver à ce qui tourne, et selon le mode :
 #
 #   MODE=apercu     il montre ce qui changerait, et ne change rien ;
-#   MODE=appliquer  il déploie, dans l'ordre, en s'arrêtant au premier doute.
+#   MODE=appliquer  il déploie, dans l'ordre, en s'arrêtant au premier doute ;
+#   MODE=revenir    il remet les fichiers d'avant le dernier déploiement, par le
+#                   même chemin : c'est un déploiement de la version précédente.
 #
 # L'ordre, et pourquoi :
 #   1. état de départ       on note ce qui tourne, pour comparer à la fin ;
@@ -22,7 +24,10 @@
 #   8. relances             Prometheus, Grafana… ne relisent leurs fichiers
 #                           qu'au redémarrage ;
 #   9. santé                on attend que chaque service soit en marche ;
-#  10. bilan                versions en service, données toujours là.
+#  10. supervision          Prometheus doit voir toute la pile ;
+#  11. bilan                versions en service, données toujours là.
+#
+# La dernière ligne écrite, ETAT_DU_DEPLOIEMENT=…, dit à « deployer » où on en est.
 
 set -euo pipefail
 
@@ -45,9 +50,18 @@ MANIFESTE="$RACINE/.deploiement-manifeste"
 TRAVAIL=$(mktemp -d)
 trap 'rm -rf "$TRAVAIL"' EXIT
 
+# Où en est le serveur si le script s'arrête maintenant. « deployer » lit ce mot
+# sur la dernière ligne pour savoir quoi proposer :
+#   rien_change        arrêt avant toute modification ;
+#   a_defaire          des fichiers ou des conteneurs ont changé, et ça ne va pas ;
+#   donnees_manquantes ne rien relancer, restaurer la sauvegarde ;
+#   retour_echoue      le retour en arrière lui-même n'a pas abouti.
+ETAT=rien_change
+
 titre() { printf '\n== %s\n' "$*"; }
 arret() {
   printf '\nARRÊT : %s\n' "$*" >&2
+  echo "ETAT_DU_DEPLOIEMENT=$ETAT"
   exit 1
 }
 
@@ -192,6 +206,22 @@ montrer_le_plan() {
   if [ -n "$(coupures)" ]; then
     echo "  ATTENTION, le site serait coupé quelques secondes : $(coupures | tr '\n' ' ')"
   fi
+  conteneurs_restes | while read -r nom; do
+    echo "  ATTENTION, conteneur resté d'un service absent du fichier : $nom. Docker compose ne s'en occupe plus : l'arrêter et le retirer à la main (docker rm -f $nom). Ses volumes ne sont pas touchés."
+  done
+}
+
+# Un service renommé ou retiré du fichier laisse son conteneur en marche. On le
+# signale ; on ne le retire pas d'office.
+conteneurs_restes() {
+  local id projet service nom
+  id=$(compose ps -a -q | sed -n '1p')
+  if [ -z "$id" ]; then return; fi
+  projet=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id")
+  docker ps -a --filter "label=com.docker.compose.project=$projet" --format '{{.Label "com.docker.compose.service"}} {{.Names}}' |
+    while read -r service nom; do
+      if ! awk '{ print $1 }' "$TRAVAIL/services-apres" | grep -q -x -F "$service"; then echo "$nom"; fi
+    done
 }
 
 etat_des_services() {
@@ -222,6 +252,59 @@ attendre_la_sante() {
   done
 }
 
+# Ce que Prometheus sait, demandé à Prometheus lui-même, depuis son conteneur.
+prometheus() { compose exec -T prometheus wget -q -O - "http://localhost:9090$1" 2>/dev/null || true; }
+
+# La supervision doit voir toute la pile : chaque cible interrogée avec succès, et
+# la sonde qui visite Ytosign à 1. Prometheus passe toutes les 15 secondes, et
+# vient peut-être d'être relancé : on lui laisse le temps.
+attendre_la_supervision() {
+  if ! awk '{ print $1 }' "$TRAVAIL/services-apres" | grep -q -x prometheus; then
+    echo "  pas de Prometheus dans cette pile : contrôle sauté"
+    return 0
+  fi
+  local limite=$((SECONDS + 150)) cibles pannes sonde
+  while :; do
+    cibles=$(prometheus '/api/v1/targets?state=active')
+    pannes=$(printf '%s' "$cibles" | grep -o '"health":"[a-z]*"' | grep -c -v '"up"' || true)
+    sonde=$(prometheus '/api/v1/query?query=probe_success' | grep -o '"value":\[[^]]*\]' | grep -c '"1"\]' || true)
+    if [ -n "$cibles" ] && [ "$pannes" -eq 0 ] && [ "$sonde" -ge 1 ]; then
+      echo "  toutes les cibles répondent, la sonde voit Ytosign"
+      return 0
+    fi
+    if [ "$SECONDS" -gt "$limite" ]; then
+      echo "  après 2 min 30 : $pannes cible(s) que Prometheus n'arrive pas à interroger ; sonde à 1 : $([ "$sonde" -ge 1 ] && echo oui || echo non)"
+      return 1
+    fi
+    sleep 5
+  done
+}
+
+case "$MODE" in
+  apercu | appliquer | revenir) ;;
+  *) arret "mode inconnu : $MODE" ;;
+esac
+
+# Là où « deployer » retrouve la copie à remettre si le déploiement tourne mal.
+RETOUR_POSSIBLE="$RACINE/.deploiement-retour"
+ETAT_SI_ECHEC=a_defaire
+
+# Revenir en arrière, c'est déployer de nouveau les fichiers d'avant : la copie
+# faite juste avant le dernier déploiement tient lieu d'archive.
+if [ "$MODE" = revenir ]; then
+  if [ ! -f "$RETOUR_POSSIBLE" ]; then arret "aucun déploiement à défaire : pas de copie des fichiers d'avant."; fi
+  COPIE_A_REMETTRE=$(cat "$RETOUR_POSSIBLE")
+  if [ ! -f "$COPIE_A_REMETTRE" ]; then arret "la copie des fichiers d'avant a disparu : $COPIE_A_REMETTRE"; fi
+  DEPOT="$TRAVAIL/fichiers-d-avant"
+  mkdir -p "$DEPOT"
+  tar -xf "$COPIE_A_REMETTRE" -C "$DEPOT"
+  echo "On revient aux fichiers de $COPIE_A_REMETTRE"
+  # Défaire un déploiement qui a recréé la base la recrée de nouveau : c'est accepté d'avance.
+  COUPURE=oui
+  COMMIT="retour à la version d'avant"
+  ETAT_SI_ECHEC=retour_echoue
+fi
+
 if [ ! -d "$DEPOT/deploy" ] || [ ! -d "$DEPOT/monitoring" ]; then arret "$DEPOT ne contient pas deploy/ et monitoring/."; fi
 if [ ! -f "$DEPOT/deploy/$FICHIER" ]; then arret "l'archive ne contient pas deploy/$FICHIER."; fi
 if [ ! -f "$RACINE/deploy/$FICHIER" ]; then arret "$RACINE/deploy/$FICHIER est introuvable : ce script met à jour une pile déjà installée."; fi
@@ -241,9 +324,9 @@ montrer_le_plan
 
 if [ "$MODE" = apercu ]; then
   titre "Aperçu seulement : rien n'a été changé."
+  echo "ETAT_DU_DEPLOIEMENT=apercu"
   exit 0
 fi
-if [ "$MODE" != appliquer ]; then arret "mode inconnu : $MODE"; fi
 
 if [ -n "$(coupures)" ] && [ "$COUPURE" != oui ]; then
   arret "ce déploiement couperait le site ($(coupures | tr '\n' ' ')). Rien n'a été changé. Pour l'accepter : relancer avec --accepter-coupure."
@@ -252,12 +335,16 @@ fi
 titre "1. État de départ"
 DONNEES_AVANT=$(donnees)
 echo "  comptes, demandes, événements : ${DONNEES_AVANT:-illisibles}"
-if [ -z "$DONNEES_AVANT" ]; then arret "la base ne répond pas : on ne déploie pas sur une pile déjà malade."; fi
+if [ -z "$DONNEES_AVANT" ] && [ "$MODE" = appliquer ]; then arret "la base ne répond pas : on ne déploie pas sur une pile déjà malade."; fi
 
 titre "2. Sauvegarde"
-# shellcheck disable=SC2086  # la commande et ses arguments, un mot chacun
-$SAUVEGARDER || arret "la sauvegarde a échoué. Rien n'a été changé."
-echo "  faite"
+if [ "$MODE" = revenir ]; then
+  echo "  sautée : on revient en arrière, la sauvegarde faite avant le déploiement fait foi"
+else
+  # shellcheck disable=SC2086  # la commande et ses arguments, un mot chacun
+  $SAUVEGARDER || arret "la sauvegarde a échoué. Rien n'a été changé."
+  echo "  faite"
+fi
 
 titre "3. Images"
 while read -r image; do
@@ -278,9 +365,19 @@ echo "  $COPIE"
 # On garde les cinq dernières copies.
 find "$COPIES" -maxdepth 1 -name 'fichiers-avant-*.tar' | sort -r | tail -n +6 | while read -r ancienne; do rm -f "$ancienne"; done
 
-RETOUR="Pour revenir aux fichiers d'avant :
+RETOUR="Pour revenir aux fichiers d'avant, depuis le poste : deploy/deploiement/deployer --revenir
+Ou à la main, sur le serveur :
   sudo tar -xf $COPIE -C $RACINE --no-same-owner --no-same-permissions
   cd $RACINE/deploy && sudo docker compose -f $FICHIER up -d"
+
+# À partir d'ici des fichiers changent : un arrêt laisse quelque chose à défaire,
+# et la copie qu'on vient de faire est celle qu'il faudra remettre.
+if [ -f "$RETOUR_POSSIBLE" ]; then cp "$RETOUR_POSSIBLE" "$TRAVAIL/retour-avant"; fi
+if [ "$MODE" = appliquer ]; then echo "$COPIE" >"$RETOUR_POSSIBLE"; fi
+if [ "$MODE" = revenir ]; then
+  RETOUR="Le retour en arrière n'a pas abouti : il faut intervenir à la main sur le serveur. Les fichiers remis sont ceux de $COPIE_A_REMETTRE ; ceux d'avant le retour sont dans $COPIE."
+fi
+ETAT=$ETAT_SI_ECHEC
 
 titre "5. Dépôt des fichiers"
 (cd "$DEPOT" && tar -cf - deploy monitoring) | (cd "$RACINE" && tar -xf - --no-same-owner --no-same-permissions)
@@ -303,6 +400,8 @@ montrer_le_plan
 if [ -n "$(coupures)" ] && [ "$COUPURE" != oui ]; then
   tar -xf "$COPIE" -C "$RACINE" --no-same-owner --no-same-permissions
   if [ -f "$TRAVAIL/manifeste-avant" ]; then cp "$TRAVAIL/manifeste-avant" "$MANIFESTE"; else rm -f "$MANIFESTE"; fi
+  if [ -f "$TRAVAIL/retour-avant" ]; then cp "$TRAVAIL/retour-avant" "$RETOUR_POSSIBLE"; else rm -f "$RETOUR_POSSIBLE"; fi
+  ETAT=rien_change
   arret "la simulation annonce une coupure qui n'était pas prévue ($(coupures | tr '\n' ' ')). Les fichiers d'avant sont remis, aucun conteneur n'a été touché. Pour l'accepter : relancer avec --accepter-coupure."
 fi
 
@@ -327,18 +426,35 @@ titre "9. Santé"
 if ! attendre_la_sante; then
   etat_des_services | sed 's/^/  /'
   echo "$RETOUR"
-  arret "la pile n'est pas en bonne santé. Rien n'est défait automatiquement : lire l'état ci-dessus."
+  arret "la pile n'est pas en bonne santé."
 fi
 echo "  tous les services sont en marche"
 
-titre "10. Bilan"
+titre "10. Supervision"
+if ! attendre_la_supervision; then
+  echo "$RETOUR"
+  arret "la supervision ne voit pas toute la pile."
+fi
+
+titre "11. Bilan"
 etat_des_services | sed 's/^/  /'
 DONNEES_APRES=$(donnees)
-echo "  comptes, demandes, événements : avant $DONNEES_AVANT| après ${DONNEES_APRES:-illisibles}"
-MANQUE=$(echo "$DONNEES_AVANT $DONNEES_APRES" | awk '{ for (i = 1; i <= 3; i++) if ($(i + 3) < $i) print "oui" }')
+echo "  comptes, demandes, événements : avant ${DONNEES_AVANT:-illisibles }| après ${DONNEES_APRES:-illisibles}"
+MANQUE=""
+if [ -n "$DONNEES_AVANT" ]; then
+  MANQUE=$(echo "$DONNEES_AVANT $DONNEES_APRES" | awk '{ for (i = 1; i <= 3; i++) if ($(i + 3) < $i) print "oui" }')
+fi
 if [ -z "$DONNEES_APRES" ] || [ -n "$MANQUE" ]; then
-  echo "$RETOUR"
-  arret "DES DONNÉES MANQUENT après le déploiement. Ne rien relancer : restaurer depuis la sauvegarde de l'étape 2."
+  ETAT=donnees_manquantes
+  arret "DES DONNÉES MANQUENT. Ne rien relancer, ne pas revenir en arrière : restaurer depuis la dernière sauvegarde."
 fi
 echo "$COMMIT $(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$RACINE/.deploiement-dernier"
-echo "  déployé : $COMMIT"
+if [ "$MODE" = revenir ]; then
+  # On ne défait pas deux fois : la copie qui a servi n'est plus « celle d'avant ».
+  rm -f "$RETOUR_POSSIBLE"
+  echo "  revenu aux fichiers d'avant"
+  echo "ETAT_DU_DEPLOIEMENT=revenu"
+else
+  echo "  déployé : $COMMIT"
+  echo "ETAT_DU_DEPLOIEMENT=reussi"
+fi

@@ -71,6 +71,12 @@ jobs:
         working-directory: tests
         run: npx playwright test
 
+      # Les tests de fumée servent après chaque déploiement. Joués ici aussi, sur la
+      # pile que les scénarios viennent de rendre, ils sont eux-mêmes éprouvés à
+      # chaque poussée.
+      - name: Tests de fumée
+        run: deploy/deploiement/fumee --attendre 60 http://localhost:3000
+
       - name: État et journaux de la pile, en cas d'échec
         if: failure()
         working-directory: deploy

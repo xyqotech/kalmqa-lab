@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+#
+# fumee — vérifier de l'extérieur, en quelques secondes, que le site tient debout.
+#
+#   deploy/deploiement/fumee https://exemple.org
+#   deploy/deploiement/fumee --attendre 60 https://exemple.org
+#
+# Un test de fumée ne cherche pas les défauts : il répond à une seule question,
+# « est-ce que ça a pris feu ? ». Il se lance après chaque déploiement, et aussi
+# seul, à tout moment. Il ne fait que LIRE : aucun compte créé, aucun document
+# envoyé, aucune clé nécessaire. On peut donc le lancer sur la production.
+#
+# Ce qu'il regarde, comme un visiteur le verrait :
+#   - le site répond, sa base aussi, et vite ;
+#   - l'API est décrite, et fermée à qui n'a pas de clé ;
+#   - la page de connexion s'affiche ;
+#   - en HTTPS : le certificat est valable encore 14 jours, et l'adresse en HTTP
+#     renvoie bien vers HTTPS.
+#
+# --attendre N : laisser jusqu'à N secondes au site pour répondre avant de
+# commencer (utile juste après un redémarrage).
+#
+# Code de sortie : 0 si tout est bon, 1 dès qu'un contrôle échoue.
+
+set -euo pipefail
+
+ATTENDRE=0
+if [ "${1:-}" = --attendre ]; then
+  ATTENDRE=${2:?"--attendre demande un nombre de secondes"}
+  shift 2
+fi
+SITE=${1:?"usage : fumee [--attendre SECONDES] <adresse du site, par exemple https://exemple.org>"}
+SITE=${SITE%/}
+
+TRAVAIL=$(mktemp -d)
+trap 'rm -rf "$TRAVAIL"' EXIT
+CORPS="$TRAVAIL/corps"
+ENTETES="$TRAVAIL/entetes"
+ECHECS=0
+
+bon() { echo "  ok     $*"; }
+echec() {
+  echo "  ÉCHEC  $*"
+  ECHECS=$((ECHECS + 1))
+}
+
+# Une visite (GET) : le corps va dans $CORPS, les en-têtes dans $ENTETES, et la
+# fonction écrit « code durée ». Un site injoignable donne le code 000.
+visiter() {
+  : >"$CORPS"
+  : >"$ENTETES"
+  curl -s -o "$CORPS" -D "$ENTETES" -w '%{http_code} %{time_total}\n' --max-time 15 "$@" || true
+}
+
+echo "Tests de fumée sur $SITE"
+
+if [ "$ATTENDRE" -gt 0 ]; then
+  LIMITE=$((SECONDS + ATTENDRE))
+  while :; do
+    read -r CODE _ <<<"$(visiter "$SITE/healthz")"
+    if [ "$CODE" = 200 ] || [ "$SECONDS" -ge "$LIMITE" ]; then break; fi
+    sleep 3
+  done
+fi
+
+read -r CODE DUREE <<<"$(visiter "$SITE/healthz")"
+if [ "$CODE" = 200 ]; then bon "/healthz répond 200 : le site et sa base sont là"; else echec "/healthz répond $CODE au lieu de 200"; fi
+if [ "$CODE" = 200 ]; then
+  if awk -v d="$DUREE" 'BEGIN { exit !(d < 3) }'; then bon "réponse en $DUREE s"; else echec "réponse en $DUREE s, plus de 3 s"; fi
+fi
+
+read -r CODE _ <<<"$(visiter "$SITE/api/v1/openapi.json")"
+if [ "$CODE" = 200 ] && grep -q '"openapi"' "$CORPS" && grep -q '"/envelopes"' "$CORPS"; then
+  bon "l'API est décrite (/api/v1/openapi.json)"
+else
+  echec "la description de l'API manque ou est incomplète (code $CODE)"
+fi
+
+read -r CODE _ <<<"$(visiter "$SITE/api/v1/account")"
+if [ "$CODE" = 401 ] && grep -q -i '^www-authenticate: *bearer' "$ENTETES"; then
+  bon "l'API refuse qui n'a pas de clé (401)"
+else
+  echec "sans clé, l'API répond $CODE au lieu de 401"
+fi
+
+read -r CODE _ <<<"$(visiter "$SITE/login")"
+if [ "$CODE" = 200 ] && grep -q -i '^content-type: *text/html' "$ENTETES"; then
+  bon "la page de connexion s'affiche"
+else
+  echec "la page de connexion répond $CODE"
+fi
+
+case "$SITE" in
+  https://*)
+    HOTE=${SITE#https://}
+    HOTE=${HOTE%%/*}
+    case "$HOTE" in *:*) POINT=$HOTE ;; *) POINT="$HOTE:443" ;; esac
+    NOM=${HOTE%%:*}
+
+    # Le certificat que le site présente, et s'il sera encore valable dans 14 jours.
+    if openssl s_client -servername "$NOM" -connect "$POINT" </dev/null 2>/dev/null >"$TRAVAIL/certificat" &&
+      openssl x509 -noout -checkend $((14 * 86400)) <"$TRAVAIL/certificat" >/dev/null 2>&1; then
+      bon "certificat valable plus de 14 jours ($(openssl x509 -noout -enddate <"$TRAVAIL/certificat" | cut -d= -f2))"
+    else
+      echec "certificat illisible, ou qui expire dans moins de 14 jours"
+    fi
+
+    read -r CODE _ <<<"$(visiter "http://$NOM/healthz")"
+    case "$CODE" in
+      301 | 302 | 307 | 308)
+        if grep -q -i '^location: *https://' "$ENTETES"; then bon "l'adresse en HTTP renvoie vers HTTPS ($CODE)"; else echec "l'adresse en HTTP redirige ($CODE), mais pas vers HTTPS"; fi
+        ;;
+      *) echec "l'adresse en HTTP répond $CODE au lieu de rediriger vers HTTPS" ;;
+    esac
+    ;;
+  *)
+    echo "  (adresse sans HTTPS : certificat et redirection non contrôlés)"
+    ;;
+esac
+
+if [ "$ECHECS" -gt 0 ]; then
+  echo "Fumée : $ECHECS contrôle(s) en échec."
+  exit 1
+fi
+echo "Fumée : tout est bon."
