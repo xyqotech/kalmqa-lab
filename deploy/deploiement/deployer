@@ -83,7 +83,9 @@ titre "La CI de ce commit"
 if [ "$MALGRE_LA_CI" = oui ] || [ "$REVENIR" = oui ]; then
   echo "  non consultée"
 else
-  PASSAGES=$(gh run list --commit "$COMMIT" --json name,status,conclusion --jq '.[] | "\(.name) : \(.status) \(.conclusion)"') ||
+  # Les passages lancés à la main (dont un déploiement depuis GitHub, qui serait
+  # ici en train de se juger lui-même) ne comptent pas : seule la CI compte.
+  PASSAGES=$(gh run list --commit "$COMMIT" --json name,status,conclusion,event --jq '.[] | select(.event != "workflow_dispatch") | "\(.name) : \(.status) \(.conclusion)"') ||
     arret "impossible de lire la CI (gh). Pour s'en passer : --malgre-la-ci."
   if [ -z "$PASSAGES" ]; then
     refus "la CI n'a pas tourné sur ce commit."

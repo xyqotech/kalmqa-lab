@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# journal-public — ne laisser passer du journal d'un déploiement que ce qui peut
+# être lu par tout le monde.
+#
+#   deploy/deploiement/deployer --simuler 2>&1 | deploy/deploiement/journal-public
+#
+# Ce dépôt est public : le journal d'un workflow l'est aussi. Or un déploiement
+# écrit des choses qui ne regardent que le mainteneur : des noms de conteneurs,
+# des chemins, le nombre de comptes et de documents, les messages de la connexion.
+#
+# Plutôt que de chercher ce qu'il faut cacher, on dit ce qu'on montre : les titres
+# des étapes, ce qui change, les verdicts. Toute autre ligne est comptée, pas
+# affichée. Pour le détail, relancer le déploiement depuis le poste.
+#
+# Une ligne montrée peut encore contenir un nom à taire (celui de la pile, dans le
+# nom d'un conteneur). La variable MASQUER en donne la liste, séparée par des
+# espaces : chacun de ces mots est remplacé par « ••• ».
+
+set -euo pipefail
+
+awk '
+  BEGIN { n = split(ENVIRON["MASQUER"], mots, " ") }
+  function montrer(ligne,    i, p) {
+    for (i = 1; i <= n; i++) {
+      if (mots[i] == "") continue
+      while ((p = index(ligne, mots[i])) > 0) ligne = substr(ligne, 1, p - 1) "•••" substr(ligne, p + length(mots[i]))
+    }
+    print ligne
+  }
+  /^$/ { next }
+  /^== / ||
+  /^ARRÊT/ || /^!! / ||
+  /^Tests de fumée/ || /^Fumée :/ || /^  (ok|ÉCHEC) / ||
+  /^Déploiement terminé/ || /^Le serveur est revenu/ ||
+  /^  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f] / ||
+  /^  [^:]+ : (completed|in_progress|queued|waiting|requested|pending)/ ||
+  /^  \(interdirait/ ||
+  /^  [-+~?] (deploy|monitoring)\// ||
+  /^  (recréé|relancé|retiré|nouvelle|retirée|déjà là|téléchargée|déployé|revenu)/ ||
+  /^  (aucun|aucune|faite|sautée|tous les services|toutes les cibles|pas de Prometheus)/ ||
+  /^  (ATTENTION|pas en bonne santé|après 2 min)/ ||
+  /^  [a-z-]+ [^ ]+ (running|exited|restarting|created|paused|dead)/ { montrer($0); next }
+  { caches++ }
+  END { if (caches > 0) printf "\n(%d ligne(s) non montrée(s) dans ce journal public)\n", caches }
+'

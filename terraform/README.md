@@ -13,6 +13,7 @@ qui veille sur elle (sauvegardes, visite extérieure).
 | Machine `kalmqa-signsen` | `e2-small` (2 Go), Debian 12, Docker installé au démarrage |
 | Bucket `<projet>-sauvegardes` | Les sauvegardes, hors du serveur, supprimées après 30 jours. Jamais public |
 | Visite `/healthz` et son alerte | Google visite le site toutes les 5 minutes et écrit à `alert_email` si la visite échoue. Créées seulement si `alert_email` est renseigné |
+| Identité fédérée `kalmqa-github` et compte `kalmqa-deploiement` | Laissent le workflow « Déployer » de ce dépôt entrer sur le serveur, sans clé stockée : depuis la branche `main` et l'environnement « production » seulement. Créés seulement si `github_repository_id` est renseigné. À lire avant : `deploiement.tf` |
 
 L'adresse et la machine portent le premier nom de l'application, « signsen » (aujourd'hui
 Ytosign). Ce nom ne se change pas : Terraform détruirait le serveur pour en créer un autre.

@@ -1,0 +1,91 @@
+# Déployer : mettre le serveur au niveau du dépôt, depuis GitHub.
+#
+# Ce workflow ne part jamais seul. Il faut deux gestes du mainteneur :
+#   1. le lancer à la main (onglet Actions, « Run workflow ») ;
+#   2. l'approuver : le job utilise l'environnement « production », qui met le
+#      passage en attente tant qu'un approbateur désigné ne l'a pas validé.
+#
+# Il ne fait rien de plus que le script lancé depuis un poste
+# (deploy/deploiement/deployer) : même aperçu, même ordre, mêmes refus.
+#
+# Comment il entre sur le serveur : sans mot de passe ni clé stockée. GitHub
+# présente à Google un jeton qui dit « dépôt X, branche main, environnement
+# production » ; Google ne l'accepte que si les trois sont vrais (voir
+# terraform/deploiement.tf).
+#
+# Le journal de ce workflow est public, comme le dépôt : il ne montre que les
+# étapes et les verdicts (deploy/deploiement/journal-public).
+
+name: Déployer
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "simuler : montrer ce qui changerait. deployer : le faire. revenir : défaire le dernier déploiement."
+        type: choice
+        options: [simuler, deployer, revenir]
+        default: simuler
+      accepter_coupure:
+        description: "Accepter que la base ou le proxy redémarrent (site coupé quelques secondes)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Un seul déploiement à la fois, et jamais interrompu par le suivant.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  production:
+    name: ${{ inputs.action }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # C'est cette ligne qui exige l'approbation, et qui donne accès aux secrets de
+    # l'environnement. Une pull request venue d'ailleurs n'y a pas droit.
+    environment: production
+    permissions:
+      contents: read
+      # Pour lire la CI du commit à déployer.
+      actions: read
+      # Pour demander à GitHub le jeton d'identité présenté à Google.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_IDENTITE }}
+          service_account: ${{ secrets.GCP_COMPTE_DE_DEPLOIEMENT }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      # Le script ne lit pas Terraform ici : la connexion et l'adresse du site lui
+      # sont données. Les noms de la machine et du projet sont des secrets de
+      # l'environnement : GitHub les masque s'ils apparaissent dans le journal.
+      - name: ${{ inputs.action }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KALMQA_CONNEXION: gcloud compute ssh ${{ secrets.GCP_MACHINE }} --project ${{ secrets.GCP_PROJET }} --zone ${{ vars.GCP_ZONE }} --tunnel-through-iap
+          KALMQA_SITE: ${{ vars.ADRESSE_DU_SITE }}
+          # Les mots que le journal public ne doit jamais montrer.
+          MASQUER: ${{ secrets.NOM_DE_PILE }} ${{ secrets.GCP_MACHINE }} ${{ secrets.GCP_PROJET }}
+          ACTION: ${{ inputs.action }}
+          COUPURE: ${{ inputs.accepter_coupure }}
+        run: |
+          case "$ACTION" in
+            simuler) options="--simuler" ;;
+            deployer) options="--oui" ;;
+            revenir) options="--revenir --oui" ;;
+            *) echo "action inconnue : $ACTION"; exit 2 ;;
+          esac
+          if [ "$COUPURE" = true ]; then options="$options --accepter-coupure"; fi
+          # Pas de retour automatique : si le déploiement tourne mal, ce passage
+          # échoue, et revenir en arrière reste une décision (action « revenir »).
+          # shellcheck disable=SC2086  # une option par mot
+          deploy/deploiement/deployer $options 2>&1 | deploy/deploiement/journal-public

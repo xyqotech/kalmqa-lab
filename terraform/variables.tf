@@ -54,3 +54,14 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "github_repository_id" {
+  description = "Numéro du dépôt GitHub autorisé à déployer (gh api repos/<compte>/<dépôt> -q .id). Vide : GitHub n'a aucun accès au serveur, et rien n'est créé pour lui."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[0-9]*$", var.github_repository_id))
+    error_message = "C'est le numéro du dépôt qu'il faut, pas son nom : un nom se libère et se reprend."
+  }
+}

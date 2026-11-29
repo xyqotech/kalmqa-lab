@@ -16,3 +16,9 @@ project_id = "mon-projet-kalmqa"
 
 # Durée de conservation des sauvegardes, en jours.
 # backup_retention_days = 30
+
+# Pour déployer depuis GitHub : le numéro du dépôt autorisé. Sans lui, GitHub n'a
+# aucun accès au serveur. À lire dans `gh api repos/<compte>/<dépôt> -q .id`.
+# Lire terraform/deploiement.tf avant : cela fait du compte GitHub une seconde
+# clé du serveur.
+# github_repository_id = "123456789"
