@@ -12,6 +12,11 @@
 *.tfvars
 !*.tfvars.example
 
+# Essais de la pile (tests/)
+node_modules/
+test-results/
+playwright-report/
+
 # macOS
 .DS_Store
 *.tfplan

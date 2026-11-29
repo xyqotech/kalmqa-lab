@@ -25,6 +25,9 @@ services:
       DATA_DIR: /data
       DEFAULT_LOCALE: fr
       ALLOW_SIGNUP: "true"
+      # L'API sous /api/v1 est fermée par défaut dans Ytosign. Ouverte ici pour s'y
+      # exercer, et pour les scénarios de tests/.
+      API_ENABLED: "true"
       # « file » : les e-mails sont écrits dans /data/outbox, aucun serveur SMTP requis.
       MAIL_TRANSPORT: file
       # Les enregistrements vivent dans Postgres (service « db » ci-dessous) ;

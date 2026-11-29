@@ -1,0 +1,79 @@
+# La pile assemblée : à chaque poussée et à chaque pull request, GitHub DÉMARRE la
+# pile locale et y joue trois scénarios.
+#
+# Les contrôles statiques (controles.yml) disent que les fichiers sont bien écrits.
+# Celui-ci dit autre chose : une fois assemblés — l'image publiée de Ytosign, sa
+# base, sa supervision —, ils fonctionnent ensemble.
+#
+#   1. La pile répond : santé, API, cibles et règles de la supervision.
+#   2. Un document envoyé par l'API est signé, scellé, et sa preuve se relit.
+#   3. La base tombe : l'application le dit, la sonde le voit, l'alerte se prépare ;
+#      la base revient, tout revient.
+#
+# Tout se passe sur la machine de GitHub, jetée à la fin : aucun secret, aucun
+# accès au cloud, aucun e-mail réel (Ytosign les écrit en fichiers).
+
+name: Pile assemblée
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Le jeton de ce workflow ne peut que lire le dépôt.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scenarios:
+    name: Scénarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+
+      # Des mots de passe tirés au hasard pour ce passage, jamais affichés.
+      - name: Réglages jetables de la pile
+        working-directory: deploy
+        run: |
+          {
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "POSTGRES_MONITORING_PASSWORD=$(openssl rand -hex 24)"
+          } > .env
+
+      - name: Démarrer la pile
+        working-directory: deploy
+        run: |
+          docker compose version
+          docker compose -f compose.local.yaml up -d
+
+      - name: Outils des scénarios
+        working-directory: tests
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      # Les scénarios attendent eux-mêmes que la pile ait fini de démarrer.
+      - name: Jouer les scénarios
+        working-directory: tests
+        run: npx playwright test
+
+      - name: État et journaux de la pile, en cas d'échec
+        if: failure()
+        working-directory: deploy
+        run: |
+          docker compose -f compose.local.yaml ps
+          docker compose -f compose.local.yaml logs --tail 80 ytosign db prometheus blackbox
