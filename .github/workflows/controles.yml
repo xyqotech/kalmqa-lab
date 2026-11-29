@@ -1,0 +1,121 @@
+# Contrôles automatiques : à chaque poussée et à chaque pull request, GitHub relit
+# le dépôt et refuse ce qui est mal formé.
+#
+# Ce sont des contrôles STATIQUES : ils lisent les fichiers, sans rien démarrer et
+# sans rien déployer. Ils ne prouvent pas que la pile fonctionne, seulement qu'elle
+# est bien écrite. Ils n'ont besoin d'aucun secret ni d'aucun accès au cloud.
+#
+# Chaque outil tourne dans son image officielle, à une version fixée : le résultat
+# est le même sur un poste et sur GitHub. Pour lancer un contrôle chez soi, copier
+# la commande du job et la lancer à la racine du dépôt.
+
+name: Contrôles
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Le jeton de ce workflow ne peut que lire le dépôt.
+permissions:
+  contents: read
+
+# Une nouvelle poussée sur la même branche annule le passage précédent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TERRAFORM: hashicorp/terraform:1.14.5
+    steps:
+      # L'action est désignée par l'empreinte de son commit, pas par une étiquette :
+      # une étiquette peut être déplacée, une empreinte non.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mise en forme
+        run: docker run --rm -v "$PWD/terraform":/src -w /src "$TERRAFORM" fmt -check -recursive -diff
+
+      # -backend=false : on ne touche à aucun état. -lockfile=readonly : le
+      # fournisseur doit être exactement celui que .terraform.lock.hcl a fixé.
+      - name: Fournisseurs, tels que le verrou les fixe
+        run: docker run --rm -v "$PWD/terraform":/src -w /src "$TERRAFORM" init -backend=false -input=false -lockfile=readonly
+
+      - name: Validité
+        run: docker run --rm -v "$PWD/terraform":/src -w /src "$TERRAFORM" validate
+
+  scripts:
+    name: Scripts shell
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SHELLCHECK: koalaman/shellcheck:v0.11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Un script se reconnaît à sa première ligne, pas à son extension : ceux de
+      # deploy/sauvegarde/ n'en ont pas.
+      - name: Relire chaque script
+        run: |
+          scripts=$(for f in $(git ls-files); do
+            if head -n 1 "$f" | grep -qE '^#!/(usr/)?bin/(env )?(ba)?sh'; then echo "$f"; fi
+          done)
+          echo "$scripts"
+          # SC1091 : terraform/startup.sh lit /etc/os-release, qui n'existe que sur le serveur.
+          # shellcheck disable=SC2086  # un nom de fichier par mot, c'est voulu
+          docker run --rm -v "$PWD":/mnt:ro -w /mnt "$SHELLCHECK" --exclude=SC1091 $scripts
+
+  supervision:
+    name: Prometheus et règles d'alerte
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # promtool est fourni avec Prometheus. On prend la version que la production
+      # utilise, lue dans le fichier de la pile : une seule ligne à tenir à jour.
+      # Les fichiers sont montés aux mêmes endroits qu'en production.
+      - name: Configuration et règles
+        run: |
+          image=$(grep -o -m 1 'prom/prometheus:[^ ]*' deploy/compose.prod.yaml)
+          echo "Image : $image"
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/monitoring/prometheus/prometheus.yml":/etc/prometheus/prometheus.yml:ro \
+            -v "$PWD/monitoring/prometheus/rules":/etc/prometheus/rules:ro \
+            -v "$PWD/monitoring/prometheus/rules-production":/etc/prometheus/rules-production:ro \
+            "$image" check config /etc/prometheus/prometheus.yml
+
+  piles:
+    name: Fichiers Compose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # « config » assemble le fichier et ses variables sans rien démarrer. Chaque
+      # pile est lue avec son fichier d'exemple : on vérifie du même coup que
+      # l'exemple suffit à la décrire.
+      - name: Pile locale
+        working-directory: deploy
+        run: |
+          docker compose version
+          cp .env.example .env
+          docker compose -f compose.local.yaml config --quiet
+
+      - name: Pile de production
+        working-directory: deploy
+        run: |
+          cp .env.prod.example .env
+          docker compose -f compose.prod.yaml config --quiet
