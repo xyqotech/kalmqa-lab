@@ -37,6 +37,7 @@ premier nom, volontairement : voir « Décisions prises ».
 | Vérification du site depuis l'extérieur | Fait le 22/11, appliqué | `terraform/alertes.tf` |
 | Première application branchée sur l'API | Vérifié le 23/11 en production, parcours nominal : un document de 3 pages envoyé, signé par deux personnes et scellé ; 8 notifications envoyées, 8 acceptées au premier essai | — |
 | Contrôles statiques à chaque poussée et pull request | Fait le 29/11, verts sur GitHub : Terraform, scripts shell, règles d'alerte, fichiers Compose. Ils lisent les fichiers sans démarrer la pile | `.github/workflows/controles.yml` |
+| Pile assemblée, démarrée et éprouvée à chaque poussée et pull request | Fait le 29/11, vert sur GitHub : trois scénarios, 7 essais (la pile répond ; un document envoyé par l'API est signé et scellé ; la base tombe puis revient). La réception des notifications n'y est pas couverte | `.github/workflows/pile.yml`, `tests/` |
 | Déploiement automatique | **À faire** | — |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
