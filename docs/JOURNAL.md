@@ -38,14 +38,14 @@ premier nom, volontairement : voir « Décisions prises ».
 | Première application branchée sur l'API | Vérifié le 23/11 en production, parcours nominal : un document de 3 pages envoyé, signé par deux personnes et scellé ; 8 notifications envoyées, 8 acceptées au premier essai | — |
 | Contrôles statiques à chaque poussée et pull request | Fait le 29/11, verts sur GitHub : Terraform, scripts shell, règles d'alerte, fichiers Compose. Ils lisent les fichiers sans démarrer la pile | `.github/workflows/controles.yml` |
 | Pile assemblée, démarrée et éprouvée à chaque poussée et pull request | Fait le 29/11, vert sur GitHub : trois scénarios, 7 essais (la pile répond ; un document envoyé par l'API est signé et scellé ; la base tombe puis revient). La réception des notifications n'y est pas couverte | `.github/workflows/pile.yml`, `tests/` |
-| Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Un déploiement qui recrée un conteneur n'a encore été joué qu'en répétition | `deploy/deploiement/` |
+| Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Le 2/12, premier déploiement en production qui recrée un conteneur (Ytosign seul), depuis GitHub | `deploy/deploiement/` |
 | Tests de fumée après le déploiement, et retour à la version d'avant | Fait le 29/11. La fumée et le contrôle de la supervision ont tourné en production ; la fumée est aussi jouée dans la CI. Le retour n'a été joué qu'en répétition, sur une pile jetable : le 30/11 entre trois versions de Ytosign, dans les deux sens, données intactes | `deploy/deploiement/fumee` |
 | Déploiement déclenché depuis GitHub | Fait le 29/11 : un bouton, puis une approbation. Une simulation et un vrai déploiement ont tourné en production. L'action « revenir » n'a pas encore été jouée depuis GitHub | `.github/workflows/deployer.yml`, `terraform/deploiement.tf` |
 | Analyse de sécurité de l'image et des dépendances | Fait le 2/12 dans la CI de Ytosign : une faille critique ou haute qui a un correctif bloque la publication | Ytosign |
-| Image de Ytosign privée | Publiée depuis le 2/12 dans un paquet privé ; la pile de ce dépôt est préparée pour la lire. Production pas encore passée dessus | `deploy/`, `.github/workflows/pile.yml` |
+| Image de Ytosign privée | Fait le 2/12 : paquet privé, lu par la CI de ce dépôt et par le serveur. Production passée dessus le 2/12 | `deploy/`, `.github/workflows/pile.yml` |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
-Versions en service : Ytosign `sha-da8252c` (branche `main`, déployée le 16 novembre 2026), Postgres 18.6, Caddy 2.11.9, Prometheus 3.16.0, Alertmanager 0.35.0, node-exporter 1.13.1, Grafana 13.3.1.
+Versions en service : Ytosign `ytosign-app:sha-e113d90` (branche `main`, déployée le 2 décembre 2026), Postgres 18.6, Caddy 2.11.9, Prometheus 3.16.0, Alertmanager 0.35.0, node-exporter 1.13.1, Grafana 13.3.1.
 
 ## Ce qui tourne
 
