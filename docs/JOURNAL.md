@@ -194,7 +194,7 @@ Si `gcloud auth application-default login` échoue, Terraform accepte un jeton t
 - **Code de l'application** : dans un dépôt à part, privé. Ce laboratoire n'en utilise que
   l'image publiée, la même en local et en production. Depuis le 2 décembre 2026, cette image est
   privée elle aussi (`ghcr.io/xyqotech/ytosign-app`) : la pile ne démarre qu'avec un accès au
-  registre. Les images publiées avant, dans l'ancien paquet, restent où elles sont.
+  registre. L'ancien paquet public n'existe plus.
 - **Ce qui garde le premier nom, volontairement** : la base et son rôle Postgres (`signsen`), les
   volumes `signsen-data` et `signsen-db`, le nom de la machine et de son adresse dans le cloud.
   Les renommer ferait démarrer la pile sur des données vides ou recréerait le serveur. Aucun
@@ -268,9 +268,6 @@ Chacun est une histoire courte : le symptôme, la fausse piste, la cause, la par
 ## Prochains lots proposés
 
 1. **Tests sur Firefox et Safari** dans Ytosign, puis dans sa CI.
-2. **Un premier changement de version de Ytosign par le script** : ce sera le vrai essai de la
-   recréation d'un conteneur en production. La répétition sur une pile jetable est faite
-   (30 novembre 2026) ; avant de changer de version, lire ce que la nouvelle fait à la base.
-3. **Journal d'accès** du proxy.
-4. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
-5. **Une fiche** sur le déploiement : le script, la fumée, le retour, le bouton dans GitHub.
+2. **Journal d'accès** du proxy.
+3. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
+4. **Une fiche** sur le déploiement : le script, la fumée, le retour, le bouton dans GitHub.
