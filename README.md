@@ -3,7 +3,8 @@
 Le laboratoire de **KalmQA** : déployer et superviser une vraie application, de bout en bout,
 étape par étape. L'application sous test est [Ytosign](https://ytosign.com), un service de
 signature électronique. Ce dépôt ne contient **que l'infrastructure** : le code de l'application
-vit dans son propre dépôt, comme en entreprise, et on en utilise l'image publiée.
+vit dans son propre dépôt, privé, comme en entreprise, et on en utilise l'image publiée. Cette
+image est privée elle aussi : faire tourner la pile demande un accès au registre.
 
 Où en est le projet et ce qui a été décidé : [docs/JOURNAL.md](docs/JOURNAL.md).
 
@@ -35,8 +36,8 @@ Ytosign, sa base, et trois briques de supervision :
 
 - Docker avec **au moins 4 Go de mémoire** alloués (Docker Desktop → Settings → Resources). Si
   d'autres conteneurs tournent déjà, arrête-les ou augmente la mémoire avant de lancer.
-- Rien d'autre : l'image de Ytosign est tirée toute seule, pour `linux/amd64` comme pour
-  `linux/arm64`.
+- Un accès à l'image de Ytosign, qui est privée : `docker login ghcr.io` avec un compte autorisé
+  à la lire. L'image est ensuite tirée toute seule, pour `linux/amd64` comme pour `linux/arm64`.
 
 ### Lancer
 
@@ -70,7 +71,8 @@ docker compose -f compose.local.yaml down       # ajoute -v pour effacer aussi l
 ## La pile de production
 
 `deploy/compose.prod.yaml` fait tourner Ytosign **tel qu'il est publié** par sa CI
-(`ghcr.io/xyqotech/ytosign`, étiquette `sha-…` épinglée dans le fichier), derrière un proxy HTTPS.
+(`ghcr.io/xyqotech/ytosign-app`, étiquette `sha-…` épinglée dans le fichier), derrière un proxy
+HTTPS.
 Seul le proxy est exposé ; Grafana et Prometheus ne sont joignables que depuis le serveur
 lui-même, par un tunnel SSH, et Grafana exige une connexion.
 

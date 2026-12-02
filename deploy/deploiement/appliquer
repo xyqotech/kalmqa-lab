@@ -351,7 +351,7 @@ while read -r image; do
   if docker image inspect "$image" >/dev/null 2>&1; then
     echo "  déjà là : $image"
   else
-    docker pull -q "$image" >/dev/null </dev/null || arret "image introuvable : $image. Rien n'a été changé."
+    docker pull -q "$image" >/dev/null </dev/null || arret "image introuvable ou refusée : $image. Une image privée demande que le serveur soit identifié auprès de son registre (docker login, en root). Rien n'a été changé."
     echo "  téléchargée : $image"
   fi
 done <"$TRAVAIL/images-apres"

@@ -1,6 +1,6 @@
 # Journal de bord KalmQA
 
-> Dernière mise à jour : 30 novembre 2026.
+> Dernière mise à jour : 2 décembre 2026.
 > Ce journal dit où en est le projet, ce qui a été décidé et comment l'exploiter.
 > Il ne contient ni secret, ni adresse, ni identifiant de compte.
 
@@ -41,6 +41,8 @@ premier nom, volontairement : voir « Décisions prises ».
 | Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Un déploiement qui recrée un conteneur n'a encore été joué qu'en répétition | `deploy/deploiement/` |
 | Tests de fumée après le déploiement, et retour à la version d'avant | Fait le 29/11. La fumée et le contrôle de la supervision ont tourné en production ; la fumée est aussi jouée dans la CI. Le retour n'a été joué qu'en répétition, sur une pile jetable : le 30/11 entre trois versions de Ytosign, dans les deux sens, données intactes | `deploy/deploiement/fumee` |
 | Déploiement déclenché depuis GitHub | Fait le 29/11 : un bouton, puis une approbation. Une simulation et un vrai déploiement ont tourné en production. L'action « revenir » n'a pas encore été jouée depuis GitHub | `.github/workflows/deployer.yml`, `terraform/deploiement.tf` |
+| Analyse de sécurité de l'image et des dépendances | Fait le 2/12 dans la CI de Ytosign : une faille critique ou haute qui a un correctif bloque la publication | Ytosign |
+| Image de Ytosign privée | Publiée depuis le 2/12 dans un paquet privé ; la pile de ce dépôt est préparée pour la lire. Production pas encore passée dessus | `deploy/`, `.github/workflows/pile.yml` |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
 Versions en service : Ytosign `sha-da8252c` (branche `main`, déployée le 16 novembre 2026), Postgres 18.6, Caddy 2.11.9, Prometheus 3.16.0, Alertmanager 0.35.0, node-exporter 1.13.1, Grafana 13.3.1.
@@ -91,6 +93,13 @@ Arrêter ou relancer le serveur : `gcloud compute instances stop` ou `start`, av
 machine, la zone et le projet que donne `terraform output`. Après un démarrage, les conteneurs
 repartent seuls (vérifié le 14 novembre 2026) : le contrôler sur la page `/healthz` du site.
 Terraform ne modifie pas l'état marche/arrêt.
+
+L'image de Ytosign est privée. Le serveur la lit avec un jeton en lecture seule
+(`read:packages`), enregistré une fois par `sudo docker login ghcr.io` : le script de déploiement
+tourne en root. Ce jeton expire : le renouveler avant, de la même façon. Sans lui, le script
+s'arrête à l'étape des images, sans rien avoir changé. La CI « Pile assemblée » lit l'image avec
+le jeton éphémère de son passage, parce que ce dépôt a l'accès en lecture dans les réglages du
+paquet (« Manage Actions access »).
 
 Redéployer (une nouvelle version de Ytosign, une règle d'alerte, un tableau de bord…) :
 
@@ -181,7 +190,9 @@ Si `gcloud auth application-default login` échoue, Terraform accepte un jeton t
 - **Nom du projet** : KalmQA. Sous-titre : « De la QA au déploiement, sans stress ».
 - **Nom de l'application** : Ytosign, depuis le 15 novembre 2026. Elle s'appelait SignSen.
 - **Code de l'application** : dans un dépôt à part, privé. Ce laboratoire n'en utilise que
-  l'image publiée, la même en local et en production.
+  l'image publiée, la même en local et en production. Depuis le 2 décembre 2026, cette image est
+  privée elle aussi (`ghcr.io/xyqotech/ytosign-app`) : la pile ne démarre qu'avec un accès au
+  registre. Les images publiées avant, dans l'ancien paquet, restent où elles sont.
 - **Ce qui garde le premier nom, volontairement** : la base et son rôle Postgres (`signsen`), les
   volumes `signsen-data` et `signsen-db`, le nom de la machine et de son adresse dans le cloud.
   Les renommer ferait démarrer la pile sur des données vides ou recréerait le serveur. Aucun
@@ -259,6 +270,5 @@ Chacun est une histoire courte : le symptôme, la fausse piste, la cause, la par
    recréation d'un conteneur en production. La répétition sur une pile jetable est faite
    (30 novembre 2026) ; avant de changer de version, lire ce que la nouvelle fait à la base.
 3. **Journal d'accès** du proxy.
-4. **Analyse de sécurité** de l'image et des dépendances dans la CI.
-5. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
-6. **Une fiche** sur le déploiement : le script, la fumée, le retour, le bouton dans GitHub.
+4. **Une fiche** sur les sauvegardes et les alertes, et une restauration complète à blanc.
+5. **Une fiche** sur le déploiement : le script, la fumée, le retour, le bouton dans GitHub.

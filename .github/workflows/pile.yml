@@ -11,7 +11,8 @@
 #      la base revient, tout revient.
 #
 # Tout se passe sur la machine de GitHub, jetée à la fin : aucun secret, aucun
-# accès au cloud, aucun e-mail réel (Ytosign les écrit en fichiers).
+# accès au cloud, aucun e-mail réel (Ytosign les écrit en fichiers). L'image de
+# Ytosign est privée : le jeton éphémère du passage la lit, et rien d'autre.
 
 name: Pile assemblée
 
@@ -20,9 +21,12 @@ on:
     branches: [main]
   pull_request:
 
-# Le jeton de ce workflow ne peut que lire le dépôt.
+# Le jeton de ce workflow ne peut que lire le dépôt et les images. L'image de
+# Ytosign lui est ouverte dans les réglages du paquet (accès des Actions de ce
+# dépôt, en lecture).
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -53,6 +57,12 @@ jobs:
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             echo "POSTGRES_MONITORING_PASSWORD=$(openssl rand -hex 24)"
           } > .env
+
+      - name: Accès à l'image de Ytosign
+        env:
+          JETON: ${{ secrets.GITHUB_TOKEN }}
+          COMPTE: ${{ github.actor }}
+        run: printf '%s' "$JETON" | docker login ghcr.io -u "$COMPTE" --password-stdin
 
       - name: Démarrer la pile
         working-directory: deploy

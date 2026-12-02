@@ -50,7 +50,8 @@ services:
   # Aucun port publié : on ne l'atteint que par le proxy.
   ytosign:
     # Publiée pour linux/amd64 et linux/arm64 : Docker prend celle de la machine.
-    image: ghcr.io/xyqotech/ytosign:sha-da8252c
+    # Image privée : le serveur est identifié auprès du registre (docker login ghcr.io).
+    image: ghcr.io/xyqotech/ytosign-app:sha-e113d90
     restart: unless-stopped
     environment:
       APP_URL: https://${SITE_ADDRESS}
