@@ -162,3 +162,12 @@ redémarrage du serveur. Les trois l'ont été depuis : voir le journal.
 
 Piège rencontré : quand on change l'URL d'une cible, l'ancienne série reste visible cinq
 minutes dans Prometheus avec sa dernière valeur. Une alerte peut se déclencher sur ce fantôme.
+
+## Licence
+
+Les fichiers de ce dépôt sont publiés sous licence [MIT](LICENSE) : infrastructure, supervision,
+scénarios, scripts et documentation.
+
+Ytosign n'est pas couvert. Son code, son image (`ghcr.io/xyqotech/ytosign-app`) et son nom restent
+propriétaires, tous droits réservés. Ce dépôt ne fournit pas l'image et n'accorde aucun droit de
+l'utiliser : pour faire tourner la pile, il faut un accès à l'image accordé par son propriétaire.

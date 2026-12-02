@@ -1,0 +1,35 @@
+MIT License
+
+Copyright (c) 2026 Bassirou Diop
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Ce que cette licence ne couvre pas / What this licence does not cover
+
+Cette licence ne couvre que les fichiers de ce dépôt. Ytosign n'en fait pas
+partie : son code, son image (ghcr.io/xyqotech/ytosign-app) et son nom restent
+propriétaires, tous droits réservés. Ce dépôt ne fournit pas l'image de Ytosign
+et n'accorde aucun droit de l'utiliser.
+
+This licence covers only the files in this repository. Ytosign is not part of
+it: its code, its image (ghcr.io/xyqotech/ytosign-app) and its name remain
+proprietary, all rights reserved. This repository does not provide the Ytosign
+image and grants no right to use it.
