@@ -98,8 +98,10 @@ L'image de Ytosign est privée. Le serveur la lit avec un jeton en lecture seule
 (`read:packages`), enregistré une fois par `sudo docker login ghcr.io` : le script de déploiement
 tourne en root. Ce jeton expire : le renouveler avant, de la même façon. Sans lui, le script
 s'arrête à l'étape des images, sans rien avoir changé. La CI « Pile assemblée » lit l'image avec
-le jeton éphémère de son passage, parce que ce dépôt a l'accès en lecture dans les réglages du
-paquet (« Manage Actions access »).
+un secret du dépôt, `GHCR_LECTURE` (jeton classique, `read:packages` seul, avec une date
+d'expiration) : à renouveler en même temps. Elle ne démarre la pile que pour une poussée sur
+`main` ou une pull request dont la branche est dans ce dépôt ; une pull request venue d'un fork
+la saute.
 
 Redéployer (une nouvelle version de Ytosign, une règle d'alerte, un tableau de bord…) :
 

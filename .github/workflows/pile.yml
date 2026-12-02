@@ -10,9 +10,13 @@
 #   3. La base tombe : l'application le dit, la sonde le voit, l'alerte se prépare ;
 #      la base revient, tout revient.
 #
-# Tout se passe sur la machine de GitHub, jetée à la fin : aucun secret, aucun
-# accès au cloud, aucun e-mail réel (Ytosign les écrit en fichiers). L'image de
-# Ytosign est privée : le jeton éphémère du passage la lit, et rien d'autre.
+# Tout se passe sur la machine de GitHub, jetée à la fin : aucun accès au cloud,
+# aucun e-mail réel (Ytosign les écrit en fichiers).
+#
+# L'image de Ytosign est privée. Un seul secret la lit : GHCR_LECTURE, un jeton
+# limité à la lecture des paquets. GitHub ne le transmet qu'aux passages de ce
+# dépôt : une poussée sur main, ou une pull request dont la branche est ici. Une
+# pull request venue d'un fork ne démarre pas la pile : le job y est « skipped ».
 
 name: Pile assemblée
 
@@ -21,12 +25,10 @@ on:
     branches: [main]
   pull_request:
 
-# Le jeton de ce workflow ne peut que lire le dépôt et les images. L'image de
-# Ytosign lui est ouverte dans les réglages du paquet (accès des Actions de ce
-# dépôt, en lecture).
+# Le jeton éphémère de ce workflow ne peut que lire le dépôt ; il ne sert pas au
+# registre.
 permissions:
   contents: read
-  packages: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -37,6 +39,9 @@ jobs:
     name: Scénarios
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Seulement pour les passages de ce dépôt : une pull request venue d'un fork
+    # ne reçoit pas le secret du registre, et n'a pas à tirer l'image privée.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,11 +63,19 @@ jobs:
             echo "POSTGRES_MONITORING_PASSWORD=$(openssl rand -hex 24)"
           } > .env
 
+      # Le jeton appartient au compte propriétaire du paquet. S'il manque (secret
+      # absent ou retiré), le passage s'arrête ici, avec la raison, plutôt que sur
+      # un refus du registre au démarrage de la pile.
       - name: Accès à l'image de Ytosign
         env:
-          JETON: ${{ secrets.GITHUB_TOKEN }}
-          COMPTE: ${{ github.actor }}
-        run: printf '%s' "$JETON" | docker login ghcr.io -u "$COMPTE" --password-stdin
+          JETON: ${{ secrets.GHCR_LECTURE }}
+          COMPTE: ${{ github.repository_owner }}
+        run: |
+          if [ -z "$JETON" ]; then
+            echo "::error::Secret GHCR_LECTURE absent : la pile ne peut pas tirer l'image privée de Ytosign. Le créer dans Settings → Secrets and variables → Actions (jeton classique, read:packages seul)."
+            exit 1
+          fi
+          printf '%s' "$JETON" | docker login ghcr.io -u "$COMPTE" --password-stdin
 
       - name: Démarrer la pile
         working-directory: deploy
