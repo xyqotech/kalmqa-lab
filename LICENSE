@@ -19,17 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Ce que cette licence ne couvre pas / What this licence does not cover
-
-Cette licence ne couvre que les fichiers de ce dépôt. Ytosign n'en fait pas
-partie : son code, son image (ghcr.io/xyqotech/ytosign-app) et son nom restent
-propriétaires, tous droits réservés. Ce dépôt ne fournit pas l'image de Ytosign
-et n'accorde aucun droit de l'utiliser.
-
-This licence covers only the files in this repository. Ytosign is not part of
-it: its code, its image (ghcr.io/xyqotech/ytosign-app) and its name remain
-proprietary, all rights reserved. This repository does not provide the Ytosign
-image and grants no right to use it.

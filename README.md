@@ -166,7 +166,7 @@ minutes dans Prometheus avec sa dernière valeur. Une alerte peut se déclencher
 ## Licence
 
 Les fichiers de ce dépôt sont publiés sous licence [MIT](LICENSE) : infrastructure, supervision,
-scénarios, scripts et documentation.
+scénarios, scripts et documentation. Ce qu'elle ne couvre pas est précisé dans [NOTICE](NOTICE).
 
 Ytosign n'est pas couvert. Son code, son image (`ghcr.io/xyqotech/ytosign-app`) et son nom restent
 propriétaires, tous droits réservés. Ce dépôt ne fournit pas l'image et n'accorde aucun droit de
