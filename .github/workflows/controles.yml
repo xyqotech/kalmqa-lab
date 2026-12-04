@@ -73,6 +73,11 @@ jobs:
           # shellcheck disable=SC2086  # un nom de fichier par mot, c'est voulu
           docker run --rm -v "$PWD":/mnt:ro -w /mnt "$SHELLCHECK" --exclude=SC1091 $scripts
 
+      # Les combinaisons d'options du déployeur, jouées contre un faux serveur qui
+      # note chaque appel : aucun accès au cloud, aucun secret.
+      - name: Options du déployeur
+        run: deploy/deploiement/tester-deployer
+
   supervision:
     name: Prometheus et règles d'alerte
     runs-on: ubuntu-24.04

@@ -29,36 +29,44 @@ lancer() {
   FAUX_JOURNAL="$TRAVAIL/appels" KALMQA_CONNEXION="$TRAVAIL/faux-serveur" KALMQA_SITE=http://faux.invalid \
     "$ICI/deployer" "$@" </dev/null >"$TRAVAIL/sortie" 2>&1 || CODE=$?
 }
+# verifier <libellé> <commande…> : la commande doit réussir.
+# verifier_pas <libellé> <commande…> : la commande doit échouer.
 verifier() {
-  if eval "$2"; then
-    echo "  ok      $1"
-  else
-    echo "  ÉCHEC   $1"
-    sed 's/^/          | /' "$TRAVAIL/sortie"
-    ECHECS=$((ECHECS + 1))
-  fi
+  local libelle=$1
+  shift
+  if "$@"; then echo "  ok      $libelle"; else echec "$libelle"; fi
+}
+verifier_pas() {
+  local libelle=$1
+  shift
+  if "$@"; then echec "$libelle"; else echo "  ok      $libelle"; fi
+}
+echec() {
+  echo "  ÉCHEC   $1"
+  sed 's/^/          | /' "$TRAVAIL/sortie"
+  ECHECS=$((ECHECS + 1))
 }
 
 echo "--revenir --simuler"
 lancer --revenir --simuler
-verifier "refusé (code 2)" '[ "$CODE" -eq 2 ]'
-verifier "le serveur n'est jamais appelé" '[ ! -s "$TRAVAIL/appels" ]'
-verifier "le refus est expliqué" 'grep -q "ne vont pas ensemble" "$TRAVAIL/sortie"'
+verifier "refusé (code 2)" test "$CODE" -eq 2
+verifier_pas "le serveur n'est jamais appelé" test -s "$TRAVAIL/appels"
+verifier "le refus est expliqué" grep -q "ne vont pas ensemble" "$TRAVAIL/sortie"
 
 echo "--simuler --revenir (ordre inverse)"
 lancer --simuler --revenir
-verifier "refusé (code 2)" '[ "$CODE" -eq 2 ]'
-verifier "le serveur n'est jamais appelé" '[ ! -s "$TRAVAIL/appels" ]'
+verifier "refusé (code 2)" test "$CODE" -eq 2
+verifier_pas "le serveur n'est jamais appelé" test -s "$TRAVAIL/appels"
 
 echo "--revenir --oui (le bouton « revenir » de GitHub)"
 lancer --revenir --oui
-verifier "aucune question posée" '! grep -q "Taper « oui »" "$TRAVAIL/sortie"'
-verifier "le retour est demandé au serveur" 'grep -q "MODE=revenir" "$TRAVAIL/appels"'
+verifier_pas "aucune question posée" grep -q "Taper « oui »" "$TRAVAIL/sortie"
+verifier "le retour est demandé au serveur" grep -q "MODE=revenir" "$TRAVAIL/appels"
 
 echo "--revenir sans --oui, personne pour répondre"
 lancer --revenir
-verifier "la question est posée" 'grep -q "Taper « oui »" "$TRAVAIL/sortie"'
-verifier "rien n'est appliqué" '! grep -q "MODE=" "$TRAVAIL/appels"'
+verifier "la question est posée" grep -q "Taper « oui »" "$TRAVAIL/sortie"
+verifier_pas "rien n'est appliqué" grep -q "MODE=" "$TRAVAIL/appels"
 
 if [ "$ECHECS" -gt 0 ]; then
   echo "$ECHECS vérification(s) en échec."
