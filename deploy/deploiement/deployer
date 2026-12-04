@@ -23,6 +23,7 @@
 # Options :
 #   --simuler              aperçu seulement ; possible depuis une branche
 #   --revenir              remettre les fichiers d'avant le dernier déploiement
+#                          (sans aperçu possible : refusé avec --simuler)
 #   --accepter-coupure     accepter que la base ou le proxy redémarrent (site
 #                          coupé quelques secondes)
 #   --retour-automatique   en cas d'échec, revenir en arrière sans demander
@@ -54,6 +55,13 @@ for option in "$@"; do
       ;;
   esac
 done
+
+# Un retour en arrière n'a pas d'aperçu : refuser tout de suite, avant de rien
+# envoyer au serveur, plutôt que d'ignorer --simuler et de faire le vrai retour.
+if [ "$SIMULER" = oui ] && [ "$REVENIR" = oui ]; then
+  echo "--revenir et --simuler ne vont pas ensemble : un retour en arrière n'a pas d'aperçu. Rien n'a été envoyé au serveur." >&2
+  exit 2
+fi
 
 titre() { printf '\n== %s\n' "$*"; }
 arret() {
