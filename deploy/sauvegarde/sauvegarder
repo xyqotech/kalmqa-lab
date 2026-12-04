@@ -22,13 +22,26 @@ ici=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 deploy=$(dirname "$ici")
 cd "$deploy"
 
-bucket=$(grep -E '^BACKUP_BUCKET=' .env | tail -1 | cut -d= -f2- || true)
-if [ -z "$bucket" ]; then
-  echo "BACKUP_BUCKET n'est pas renseigné dans $deploy/.env" >&2
+# Pour éprouver ce script ailleurs qu'en production (la CI le fait à chaque poussée) :
+#   FICHIER_COMPOSE  la pile à sauvegarder (compose.prod.yaml par défaut) ;
+#   SANS_DEPOT=oui   ne rien envoyer au bucket ni noter pour la supervision :
+#                    l'archive n'est gardée que dans GARDER_DANS.
+FICHIER=${FICHIER_COMPOSE:-compose.prod.yaml}
+SANS_DEPOT=${SANS_DEPOT:-non}
+if [ "$SANS_DEPOT" = oui ] && [ -z "${GARDER_DANS:-}" ]; then
+  echo "SANS_DEPOT=oui demande GARDER_DANS : sinon l'archive serait perdue." >&2
   exit 1
 fi
 
-compose() { docker compose -f compose.prod.yaml "$@"; }
+if [ "$SANS_DEPOT" != oui ]; then
+  bucket=$(grep -E '^BACKUP_BUCKET=' .env | tail -1 | cut -d= -f2- || true)
+  if [ -z "$bucket" ]; then
+    echo "BACKUP_BUCKET n'est pas renseigné dans $deploy/.env" >&2
+    exit 1
+  fi
+fi
+
+compose() { docker compose -f "$FICHIER" "$@"; }
 
 horodatage=$(date -u +%Y%m%dT%H%M%SZ)
 nom="ytosign-$horodatage.tar"
@@ -64,6 +77,12 @@ echo "3/5 l'archive"
 )
 taille=$(stat -c %s "$travail/$nom")
 md5_envoye=$(openssl md5 -binary "$travail/$nom" | base64)
+
+if [ "$SANS_DEPOT" = oui ]; then
+  cp "$travail/$nom" "$GARDER_DANS/"
+  echo "Sauvegarde faite sans dépôt : $GARDER_DANS/$nom, $taille octets, $tables tables, $fichiers fichiers."
+  exit 0
+fi
 
 echo "4/5 le dépôt dans le bucket"
 # La machine demande à Google un jeton à durée courte, au nom de son compte de
