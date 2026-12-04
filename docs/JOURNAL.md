@@ -36,9 +36,9 @@ premier nom, volontairement : voir « Décisions prises ».
 | Envoi des alertes par e-mail | Fait le 22/11 ; chaîne validée en local, e-mails d'essai reçus en production | `monitoring/alertmanager/`, `monitoring/prometheus/rules*/` |
 | Vérification du site depuis l'extérieur | Fait le 22/11, appliqué | `terraform/alertes.tf` |
 | Première application branchée sur l'API | Vérifié le 23/11 en production, parcours nominal : un document de 3 pages envoyé, signé par deux personnes et scellé ; 8 notifications envoyées, 8 acceptées au premier essai | — |
-| Contrôles statiques à chaque poussée et pull request | Fait le 29/11, verts sur GitHub : Terraform, scripts shell, règles d'alerte, fichiers Compose. Ils lisent les fichiers sans démarrer la pile | `.github/workflows/controles.yml` |
+| Contrôles statiques à chaque poussée et pull request | Fait le 29/11, verts sur GitHub : Terraform, scripts shell, règles d'alerte, fichiers Compose. Ils lisent les fichiers sans démarrer la pile. Depuis le 4/12, ils jouent aussi les options du script de déploiement contre un faux serveur | `.github/workflows/controles.yml` |
 | Pile assemblée, démarrée et éprouvée à chaque poussée et pull request | Fait le 29/11, vert sur GitHub : trois scénarios, 7 essais (la pile répond ; un document envoyé par l'API est signé et scellé ; la base tombe puis revient). La réception des notifications n'y est pas couverte | `.github/workflows/pile.yml`, `tests/` |
-| Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Le 2/12, premier déploiement en production qui recrée un conteneur (Ytosign seul), depuis GitHub | `deploy/deploiement/` |
+| Script de déploiement ordonné, avec aperçu | Fait le 29/11 : répété sur une pile jetable, puis joué en production, sans coupure. Le 2/12, premier déploiement en production qui recrée un conteneur (Ytosign seul), depuis GitHub. Le 4/12, `--revenir --simuler` est refusé : avant, il faisait le vrai retour | `deploy/deploiement/` |
 | Tests de fumée après le déploiement, et retour à la version d'avant | Fait le 29/11. La fumée et le contrôle de la supervision ont tourné en production ; la fumée est aussi jouée dans la CI. Le retour n'a été joué qu'en répétition, sur une pile jetable : le 30/11 entre trois versions de Ytosign, dans les deux sens, données intactes | `deploy/deploiement/fumee` |
 | Déploiement déclenché depuis GitHub | Fait le 29/11 : un bouton, puis une approbation. Une simulation et un vrai déploiement ont tourné en production. L'action « revenir » n'a pas encore été jouée depuis GitHub | `.github/workflows/deployer.yml`, `terraform/deploiement.tf` |
 | Analyse de sécurité de l'image et des dépendances | Fait le 2/12 dans la CI de Ytosign : une faille critique ou haute qui a un correctif bloque la publication | Ytosign |
@@ -122,7 +122,8 @@ Si quelque chose ne va pas après le déploiement — un service qui ne repart p
 ne voit plus toute la pile, la fumée en échec —, le script propose de revenir à la version d'avant
 et attend un « oui » (`--retour-automatique` revient sans demander). Revenir, c'est déployer de
 nouveau les fichiers d'avant, donc aussi les images d'avant. Plus tard, la même chose se demande
-par `deploy/deploiement/deployer --revenir`. Deux limites à garder en tête :
+par `deploy/deploiement/deployer --revenir`. Un retour n'a pas d'aperçu : `--revenir --simuler` est
+refusé, sans rien envoyer au serveur. Deux limites à garder en tête :
 
 - le script ne restaure jamais la base. Si une nouvelle version de Ytosign l'a modifiée, l'ancienne
   peut ne pas redémarrer dessus : la décision se prend alors à tête reposée, avec la sauvegarde.
@@ -264,6 +265,9 @@ Chacun est une histoire courte : le symptôme, la fausse piste, la cause, la par
     Compose a cru les fichiers déplacés et a recréé la base et le proxy. Quelques secondes de coupure.
 17. **Le script qui avale la suite** : une commande lancée dans un conteneur lit l'entrée du script
     qui l'appelle ; le reste du script disparaît sans erreur. Lui fermer l'entrée.
+18. **La simulation qui n'en était pas une** : `--revenir --simuler` ignorait `--simuler` et faisait
+    le vrai retour en arrière. Repéré à la relecture, avant tout dégât. Parade : refuser la
+    combinaison d'entrée, et un test qui joue les options contre un faux serveur, dans la CI.
 
 ## Prochains lots proposés
 
