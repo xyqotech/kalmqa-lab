@@ -1,0 +1,5 @@
+# Copier vers terraform.tfvars (jamais commité) et renseigner.
+project_id = "mon-projet"
+
+# Une fois les images téléchargées sur la machine, avant de restaurer :
+#   terraform apply -var isoler=true
