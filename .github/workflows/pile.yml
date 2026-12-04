@@ -10,6 +10,9 @@
 #   3. La base tombe : l'application le dit, la sonde le voit, l'alerte se prépare ;
 #      la base revient, tout revient.
 #
+# Puis la pile ainsi remplie est sauvegardée, détruite, et restaurée depuis
+# l'archive par le script qui servirait sur un serveur neuf.
+#
 # Tout se passe sur la machine de GitHub, jetée à la fin : aucun accès au cloud,
 # aucun e-mail réel (Ytosign les écrit en fichiers).
 #
@@ -98,6 +101,22 @@ jobs:
       # pile que les scénarios viennent de rendre, ils sont eux-mêmes éprouvés à
       # chaque poussée.
       - name: Tests de fumée
+        run: deploy/deploiement/fumee --attendre 60 http://localhost:3000
+
+      # Une sauvegarde qu'on n'a jamais restaurée n'en est pas une. Le script de la
+      # production sauvegarde la pile que les scénarios viennent de remplir (sans
+      # rien envoyer : il n'y a pas de bucket ici). La pile est ensuite détruite,
+      # volumes compris, et « restaurer » la remonte depuis l'archive : il vérifie
+      # chaque table et chaque document, et chronomètre chaque étape.
+      - name: Sauvegarder, tout effacer, restaurer
+        working-directory: deploy
+        run: |
+          mkdir -p "$RUNNER_TEMP/sauvegarde"
+          sudo FICHIER_COMPOSE=compose.local.yaml SANS_DEPOT=oui GARDER_DANS="$RUNNER_TEMP/sauvegarde" sauvegarde/sauvegarder
+          docker compose -f compose.local.yaml down -v
+          sudo FICHIER_COMPOSE=compose.local.yaml sauvegarde/restaurer "$RUNNER_TEMP"/sauvegarde/ytosign-*.tar
+
+      - name: Tests de fumée sur la pile restaurée
         run: deploy/deploiement/fumee --attendre 60 http://localhost:3000
 
       - name: État et journaux de la pile, en cas d'échec

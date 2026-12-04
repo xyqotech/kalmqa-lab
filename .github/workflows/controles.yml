@@ -50,6 +50,13 @@ jobs:
       - name: Validité
         run: docker run --rm -v "$PWD/terraform":/src -w /src "$TERRAFORM" validate
 
+      # La machine jetable de l'exercice de restauration : un état à part, mêmes
+      # fournisseurs. Le dossier parent est monté, car elle reprend ../startup.sh.
+      - name: Exercice de restauration
+        run: |
+          docker run --rm -v "$PWD/terraform":/src -w /src/exercice-restauration "$TERRAFORM" init -backend=false -input=false -lockfile=readonly
+          docker run --rm -v "$PWD/terraform":/src -w /src/exercice-restauration "$TERRAFORM" validate
+
   scripts:
     name: Scripts shell
     runs-on: ubuntu-24.04
