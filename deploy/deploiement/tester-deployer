@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+#
+# tester-deployer — vérifier les combinaisons d'options de « deployer », sans serveur.
+#
+# Le serveur est remplacé par un faux (KALMQA_CONNEXION) qui note chaque appel et
+# ne fait rien. Aucune connexion au vrai serveur, aucune lecture de Terraform.
+# À lancer à la racine du dépôt : deploy/deploiement/tester-deployer
+
+set -euo pipefail
+
+ICI=$(cd "$(dirname "$0")" && pwd)
+TRAVAIL=$(mktemp -d)
+trap 'rm -rf "$TRAVAIL"' EXIT
+
+# Le faux serveur : note la commande reçue, avale l'entrée, répond « rien_change »
+# quand on lui demande d'appliquer (le déployeur s'arrête alors sans fumée).
+cat >"$TRAVAIL/faux-serveur" <<'FAUX'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAUX_JOURNAL"
+cat >/dev/null
+case "$*" in *appliquer*) echo "ETAT_DU_DEPLOIEMENT=rien_change" ;; esac
+FAUX
+chmod +x "$TRAVAIL/faux-serveur"
+
+ECHECS=0
+lancer() {
+  : >"$TRAVAIL/appels"
+  CODE=0
+  FAUX_JOURNAL="$TRAVAIL/appels" KALMQA_CONNEXION="$TRAVAIL/faux-serveur" KALMQA_SITE=http://faux.invalid \
+    "$ICI/deployer" "$@" </dev/null >"$TRAVAIL/sortie" 2>&1 || CODE=$?
+}
+verifier() {
+  if eval "$2"; then
+    echo "  ok      $1"
+  else
+    echo "  ÉCHEC   $1"
+    sed 's/^/          | /' "$TRAVAIL/sortie"
+    ECHECS=$((ECHECS + 1))
+  fi
+}
+
+echo "--revenir --simuler"
+lancer --revenir --simuler
+verifier "refusé (code 2)" '[ "$CODE" -eq 2 ]'
+verifier "le serveur n'est jamais appelé" '[ ! -s "$TRAVAIL/appels" ]'
+verifier "le refus est expliqué" 'grep -q "ne vont pas ensemble" "$TRAVAIL/sortie"'
+
+echo "--simuler --revenir (ordre inverse)"
+lancer --simuler --revenir
+verifier "refusé (code 2)" '[ "$CODE" -eq 2 ]'
+verifier "le serveur n'est jamais appelé" '[ ! -s "$TRAVAIL/appels" ]'
+
+echo "--revenir --oui (le bouton « revenir » de GitHub)"
+lancer --revenir --oui
+verifier "aucune question posée" '! grep -q "Taper « oui »" "$TRAVAIL/sortie"'
+verifier "le retour est demandé au serveur" 'grep -q "MODE=revenir" "$TRAVAIL/appels"'
+
+echo "--revenir sans --oui, personne pour répondre"
+lancer --revenir
+verifier "la question est posée" 'grep -q "Taper « oui »" "$TRAVAIL/sortie"'
+verifier "rien n'est appliqué" '! grep -q "MODE=" "$TRAVAIL/appels"'
+
+if [ "$ECHECS" -gt 0 ]; then
+  echo "$ECHECS vérification(s) en échec."
+  exit 1
+fi
+echo "Tout est bon."
