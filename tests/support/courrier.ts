@@ -61,6 +61,13 @@ export async function lienDInvitation(adresse: string): Promise<string> {
   return message.texte.match(lien)![0];
 }
 
+/** Le lien qui confirme l'adresse d'un compte, envoyé à l'inscription. */
+export async function lienDeConfirmation(adresse: string): Promise<string> {
+  const lien = /https?:\/\/\S+\/confirm\/[A-Za-z0-9_-]{43}/;
+  const message = await attendre(adresse, (m) => lien.test(m.texte));
+  return message.texte.match(lien)![0];
+}
+
 /** Le code à six chiffres, envoyé quand le destinataire le demande sur la page de signature. */
 export async function codeSuivant(adresse: string, apres: number): Promise<string> {
   const message = await attendre(adresse, (m) => /^(Votre code|Your code)/.test(m.objet), apres);

@@ -29,6 +29,10 @@ services:
       # L'API sous /api/v1 est fermée par défaut dans Ytosign. Ouverte ici pour s'y
       # exercer, et pour les scénarios de tests/.
       API_ENABLED: "true"
+      # Seuls les comptes que l'exploitant désigne ont l'API, une fois leur adresse
+      # confirmée : ici, ceux en @labo.test (les scénarios). Pour essayer l'API avec
+      # sa propre adresse, l'ajouter, séparée par une virgule.
+      API_ACCOUNTS: "@labo.test"
       # « file » : les e-mails sont écrits dans /data/outbox, aucun serveur SMTP requis.
       MAIL_TRANSPORT: file
       # Les enregistrements vivent dans Postgres (service « db » ci-dessous) ;

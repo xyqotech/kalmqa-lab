@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { YTOSIGN } from "../support/adresses";
-import { attendre, codeSuivant, lienDInvitation, messagesPour } from "../support/courrier";
+import { attendre, codeSuivant, lienDeConfirmation, lienDInvitation, messagesPour } from "../support/courrier";
 
 // Scénario 2 — un document envoyé par l'API est signé et scellé.
 //
@@ -41,6 +41,11 @@ test("un document envoyé par l'API est signé, scellé, et sa preuve se relit",
     await page.getByLabel("Mot de passe").fill(proprietaire.motDePasse);
     await page.getByRole("button", { name: "Créer un compte" }).click();
     await expect(page).toHaveURL(/\/envelopes$/);
+
+    // Un compte neuf confirme d'abord son adresse : avant, il n'envoie rien et n'a pas l'API.
+    await page.goto(await lienDeConfirmation(proprietaire.email));
+    await page.getByRole("button", { name: "Confirmer mon adresse" }).click();
+    await expect(page).toHaveURL(/\/envelopes\?confirmed=1$/);
 
     await page.getByRole("link", { name: "Clés d'API" }).click();
     await expect(page).toHaveURL(/\/settings\/api-keys$/);
