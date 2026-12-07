@@ -45,7 +45,7 @@ premier nom, volontairement : voir « Décisions prises ».
 | Image de Ytosign privée | Fait le 2/12 : paquet privé, lu par la CI de ce dépôt et par le serveur. Production passée dessus le 2/12 | `deploy/`, `.github/workflows/pile.yml` |
 | Tests sur Firefox et Safari | **À faire** | Ytosign |
 
-Versions en service : Ytosign `ytosign-app:sha-e113d90` (branche `main`, déployée le 2 décembre 2026), Postgres 18.6, Caddy 2.11.9, Prometheus 3.16.0, Alertmanager 0.35.0, node-exporter 1.13.1, Grafana 13.3.1.
+Versions en service : Ytosign `ytosign-app:sha-d1200cc` (branche `main`, déployée le 7 décembre 2026), Postgres 18.6, Caddy 2.11.9, Prometheus 3.16.0, Alertmanager 0.35.0, node-exporter 1.13.1, Grafana 13.3.1.
 
 ## Ce qui tourne
 

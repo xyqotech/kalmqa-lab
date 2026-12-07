@@ -19,7 +19,7 @@ services:
   ytosign:
     # Publiée pour linux/amd64 et linux/arm64 : Docker prend celle de ta machine.
     # Image privée : il faut un accès au registre (docker login ghcr.io).
-    image: ghcr.io/xyqotech/ytosign-app:sha-e113d90
+    image: ghcr.io/xyqotech/ytosign-app:sha-d1200cc
     restart: unless-stopped
     environment:
       APP_URL: http://localhost:3000
